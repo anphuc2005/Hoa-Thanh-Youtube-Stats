@@ -1,0 +1,17 @@
+name: YouTube Batch Sync Cron
+
+on:
+  schedule:
+    # Chạy mỗi 30 phút để quét xoay vòng các kênh Đang Làm / Đang theo dõi
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Batch Sync Endpoint
+        run: |
+          curl --fail --silent --show-error \
+            -X POST "${{ secrets.APP_URL }}/api/cron/sync-batch?batch=20" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"

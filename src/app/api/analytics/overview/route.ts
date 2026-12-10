@@ -1,10 +1,13 @@
-import { and, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, count, gte, inArray, lte, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb, isDatabaseConfigured } from "@/db";
-import { channelDailyMetrics } from "@/db/schema";
+import { channelDailyMetrics, channels } from "@/db/schema";
 import { canUserViewRevenue, getCurrentUser } from "@/lib/auth";
 import { parseFilterParams } from "@/app/api/channels/route";
-import { queryChannelsWithFacets } from "@/services/channel-queries";
+import {
+  buildChannelWhere,
+  queryChannelsWithFacets,
+} from "@/services/channel-queries";
 import { buildDemoChannelAnalytics, DEMO_CHANNELS } from "@/services/demo-data";
 
 function computeDateRange(preset: string, fromParam?: string | null, toParam?: string | null) {
@@ -52,25 +55,17 @@ export async function GET(req: Request) {
   );
 
   const filters = parseFilterParams(searchParams);
-  filters.page = 1;
-  filters.limit = 1; // We only need allFilteredIds
-  const { allFilteredIds, totalFiltered } = await queryChannelsWithFacets(user, filters);
   const showRevenue = canUserViewRevenue(user);
 
-  if (allFilteredIds.length === 0) {
-    return NextResponse.json({
-      from,
-      to,
-      channelCount: 0,
-      showRevenue,
-      totalViews: 0,
-      totalRevenueVnd: showRevenue ? 0 : null,
-      series: [],
-    });
-  }
-
+  /* ------------------------------- Demo mode ------------------------------ */
   if (!isDatabaseConfigured()) {
-    const matched = DEMO_CHANNELS.filter((c) => allFilteredIds.includes(c.id));
+    const { items, totalFiltered } = await queryChannelsWithFacets(
+      user,
+      { ...filters, page: 1, limit: 10000 },
+      { maxLimit: 10000, includeLookups: false }
+    );
+    const ids = new Set(items.map((c) => c.id));
+    const matched = DEMO_CHANNELS.filter((c) => ids.has(c.id));
     const days = Math.max(
       7,
       Math.min(
@@ -115,23 +110,33 @@ export async function GET(req: Request) {
     });
   }
 
+  /* -------------------------------- DB mode ------------------------------- */
   const db = getDb();
-  const rows = await db
-    .select({
-      date: channelDailyMetrics.metricDate,
-      views: sql<number>`COALESCE(SUM(${channelDailyMetrics.views}), 0)::bigint`,
-      revenueVnd: sql<number>`COALESCE(SUM(${channelDailyMetrics.revenueVnd}), 0)::numeric`,
-    })
-    .from(channelDailyMetrics)
-    .where(
-      and(
-        inArray(channelDailyMetrics.channelId, allFilteredIds),
-        gte(channelDailyMetrics.metricDate, from),
-        lte(channelDailyMetrics.metricDate, to)
+  const where = buildChannelWhere(user, filters);
+
+  // Filtered channel set as a subquery: Postgres does the join, no ID list
+  // round-trips through the server. Both queries run concurrently.
+  const filteredIds = db.select({ id: channels.id }).from(channels).where(where);
+
+  const [[{ channelCount }], rows] = await Promise.all([
+    db.select({ channelCount: count() }).from(channels).where(where),
+    db
+      .select({
+        date: channelDailyMetrics.metricDate,
+        views: sql<number>`COALESCE(SUM(${channelDailyMetrics.views}), 0)::bigint`,
+        revenueVnd: sql<number>`COALESCE(SUM(${channelDailyMetrics.revenueVnd}), 0)::numeric`,
+      })
+      .from(channelDailyMetrics)
+      .where(
+        and(
+          inArray(channelDailyMetrics.channelId, filteredIds),
+          gte(channelDailyMetrics.metricDate, from),
+          lte(channelDailyMetrics.metricDate, to)
+        )
       )
-    )
-    .groupBy(channelDailyMetrics.metricDate)
-    .orderBy(channelDailyMetrics.metricDate);
+      .groupBy(channelDailyMetrics.metricDate)
+      .orderBy(channelDailyMetrics.metricDate),
+  ]);
 
   const series = rows.map((r) => ({
     date: r.date,
@@ -145,7 +150,7 @@ export async function GET(req: Request) {
   return NextResponse.json({
     from,
     to,
-    channelCount: totalFiltered,
+    channelCount: Number(channelCount ?? 0),
     showRevenue,
     totalViews,
     totalRevenueVnd: showRevenue ? totalRevenueVnd : null,

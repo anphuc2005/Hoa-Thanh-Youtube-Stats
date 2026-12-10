@@ -17,6 +17,7 @@ function createClient(): postgres.Sql {
   }
   return postgres(url, {
     prepare: false, // Required for Supabase Transaction Pooler (port 6543)
+    fetch_types: false, // Skip extra type-lookup round trip on every new connection
     max: 5,
     idle_timeout: 20,
     connect_timeout: 10,

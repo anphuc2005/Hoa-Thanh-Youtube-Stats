@@ -21,9 +21,12 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const filters = parseFilterParams(searchParams);
   filters.page = 1;
-  filters.limit = 5000;
+  filters.limit = 10000;
 
-  const { items } = await queryChannelsWithFacets(user, filters);
+  const { items } = await queryChannelsWithFacets(user, filters, {
+    maxLimit: 10000,
+    includeLookups: false,
+  });
   const showRevenue = canUserViewRevenue(user);
 
   const headers = [

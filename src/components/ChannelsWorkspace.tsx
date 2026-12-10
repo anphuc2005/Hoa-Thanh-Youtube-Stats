@@ -15,7 +15,6 @@ import {
   ArrowUpDown,
   X,
   UserCheck,
-  Loader2,
   AlertTriangle,
 } from "lucide-react";
 import { YoutubeIcon } from "./YoutubeIcon";
@@ -82,9 +81,9 @@ export function ChannelsWorkspace({
     initialChannelId
   );
 
-  const [loading, setLoading] = useState(true);
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [data, setData] = useState<ChannelsApiResponse | null>(null);
+  const [fetchedKey, setFetchedKey] = useState<string | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -125,24 +124,34 @@ export function ChannelsWorkspace({
   const [reloadTick, setReloadTick] = useState(0);
 
   const loadData = useCallback(() => {
-    setLoading(true);
     setReloadTick((t) => t + 1);
   }, []);
 
+  // Derived loading flag: true whenever the data on screen does not match the
+  // current filters yet. Gives instant visual feedback on every filter/sort/
+  // search change without an extra render pass.
+  const requestKey = `${filterQueryString}|${reloadTick}`;
+  const loading = fetchedKey !== requestKey;
+
   useEffect(() => {
-    let cancelled = false;
+    // Abort the previous in-flight request when filters change quickly
+    // (typing, toggling several filters) so stale responses never overwrite
+    // newer ones and the network stays free for the latest request.
+    const controller = new AbortController();
+    const key = `${filterQueryString}|${reloadTick}`;
     (async () => {
       try {
-        const res = await fetch(`/api/channels?${filterQueryString}`);
+        const res = await fetch(`/api/channels?${filterQueryString}`, {
+          signal: controller.signal,
+        });
         const json = (await res.json()) as ChannelsApiResponse;
-        if (!cancelled) setData(json);
-      } finally {
-        if (!cancelled) setLoading(false);
+        if (res.ok) setData(json);
+        setFetchedKey(key);
+      } catch {
+        // aborted or network error: keep showing the previous data
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [filterQueryString, reloadTick]);
 
   const toggleSort = (col: string) => {
@@ -552,10 +561,24 @@ export function ChannelsWorkspace({
       </div>
 
       {/* Main Content */}
+      {loading && data && (
+        <div className="relative h-0.5 -mt-2 overflow-hidden rounded-full bg-slate-200">
+          <div className="absolute inset-y-0 left-0 w-1/3 rounded-full bg-slate-900 animate-[progress_1s_ease-in-out_infinite]" />
+        </div>
+      )}
       {loading && !data ? (
-        <div className="bg-white rounded-xl border border-slate-200 h-64 flex items-center justify-center text-slate-500 gap-2 text-sm">
-          <Loader2 className="h-5 w-5 animate-spin" />
-          <span>Đang tải danh sách kênh...</span>
+        <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100 animate-pulse">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="flex items-center gap-3 px-4 py-3">
+              <div className="h-9 w-9 rounded-full bg-slate-200" />
+              <div className="flex-1 space-y-1.5">
+                <div className="h-3 w-1/3 rounded bg-slate-200" />
+                <div className="h-2.5 w-1/5 rounded bg-slate-200/70" />
+              </div>
+              <div className="h-6 w-24 rounded bg-slate-200/70" />
+              <div className="h-6 w-16 rounded bg-slate-200/70" />
+            </div>
+          ))}
         </div>
       ) : (data?.items.length ?? 0) === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200 p-12 text-center space-y-2">
@@ -572,7 +595,11 @@ export function ChannelsWorkspace({
           )}
         </div>
       ) : (
-        <div className="space-y-4">
+        <div
+          className={`space-y-4 transition-opacity duration-150 ${
+            loading ? "opacity-60 pointer-events-none" : "opacity-100"
+          }`}
+        >
           {groupedItems.map((group) => (
             <div key={group.key} className="space-y-2">
               {group.label && (

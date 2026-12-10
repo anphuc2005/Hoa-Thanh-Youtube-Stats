@@ -38,9 +38,8 @@ import {
 interface AnalyticsTabProps {
   channelId: string;
   canEdit: boolean;
-  googleEmail: string | null;
-  googleStatus: string;
-  refreshTokenExpiresAt: string | null;
+  /** Bump to force a re-fetch (e.g. after "Cập nhật" / disconnect). */
+  refreshKey?: number;
   onRefreshParent: () => void;
 }
 
@@ -52,6 +51,8 @@ interface AnalyticsResponse {
   showRevenue: boolean;
   isConnected: boolean;
   connectionStatus: string;
+  googleEmail: string | null;
+  refreshTokenExpiresAt: string | null;
   exchangeRate: number;
   kpis: {
     views: number;
@@ -81,9 +82,7 @@ interface AnalyticsResponse {
 export function AnalyticsTab({
   channelId,
   canEdit,
-  googleEmail,
-  googleStatus,
-  refreshTokenExpiresAt,
+  refreshKey = 0,
   onRefreshParent,
 }: AnalyticsTabProps) {
   const [preset, setPreset] = useState("28d");
@@ -96,14 +95,18 @@ export function AnalyticsTab({
   const [fetchedKey, setFetchedKey] = useState("");
   const [nowMs] = useState(() => Date.now());
 
-  const currentKey = `${channelId}|${preset}|${fromDate}|${toDate}`;
+  const currentKey = `${channelId}|${preset}|${fromDate}|${toDate}|${refreshKey}`;
   const waitingCustom = preset === "custom" && (!fromDate || !toDate);
   const loading = !waitingCustom && fetchedKey !== currentKey;
+
+  const googleStatus = data?.connectionStatus ?? "disconnected";
+  const googleEmail = data?.googleEmail ?? null;
+  const refreshTokenExpiresAt = data?.refreshTokenExpiresAt ?? null;
 
   useEffect(() => {
     if (preset === "custom" && (!fromDate || !toDate)) return;
     const controller = new AbortController();
-    const key = `${channelId}|${preset}|${fromDate}|${toDate}`;
+    const key = `${channelId}|${preset}|${fromDate}|${toDate}|${refreshKey}`;
     const params = new URLSearchParams({ preset });
     if (preset === "custom") {
       params.set("from", fromDate);
@@ -116,7 +119,7 @@ export function AnalyticsTab({
           signal: controller.signal,
         });
         const json = (await res.json()) as AnalyticsResponse;
-        setData(json);
+        if (res.ok) setData(json);
         setFetchedKey(key);
       } catch {
         // aborted
@@ -124,7 +127,7 @@ export function AnalyticsTab({
     })();
 
     return () => controller.abort();
-  }, [channelId, preset, fromDate, toDate]);
+  }, [channelId, preset, fromDate, toDate, refreshKey]);
 
   const handleDisconnect = async () => {
     setDisconnecting(true);
@@ -187,7 +190,11 @@ export function AnalyticsTab({
 
   return (
     <div className="space-y-5">
-      {/* Google Connection Status Banner */}
+      {/* Google Connection Status Banner (hidden until real status is known,
+          to avoid flashing "chưa kết nối" before data arrives) */}
+      {!data ? (
+        <div className="h-[74px] rounded-xl border border-slate-200 bg-slate-100/70 animate-pulse" />
+      ) : (
       <div
         className={`rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-3 ${
           googleStatus === "connected"
@@ -268,6 +275,7 @@ export function AnalyticsTab({
           </div>
         )}
       </div>
+      )}
 
       {/* Period selector */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -306,13 +314,17 @@ export function AnalyticsTab({
         )}
       </div>
 
-      {loading ? (
+      {loading && !data ? (
         <div className="h-64 flex items-center justify-center text-slate-500 gap-2 text-sm">
           <Loader2 className="h-4 w-4 animate-spin" />
           <span>Đang tải số liệu...</span>
         </div>
       ) : data ? (
-        <>
+        <div
+          className={`space-y-5 transition-opacity duration-150 ${
+            loading ? "opacity-60" : "opacity-100"
+          }`}
+        >
           {/* 6 KPI Cards */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
             {/* 1. Views */}
@@ -560,7 +572,7 @@ export function AnalyticsTab({
               </div>
             </div>
           )}
-        </>
+        </div>
       ) : null}
     </div>
   );

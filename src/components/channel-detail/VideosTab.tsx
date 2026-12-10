@@ -15,26 +15,33 @@ interface VideoItem {
   commentCount: number;
 }
 
-export function VideosTab({ channelId }: { channelId: string }) {
+export function VideosTab({
+  channelId,
+  refreshKey = 0,
+}: {
+  channelId: string;
+  refreshKey?: number;
+}) {
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [playingVideo, setPlayingVideo] = useState<VideoItem | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     (async () => {
       try {
-        const res = await fetch(`/api/channels/${channelId}/videos`);
+        const res = await fetch(`/api/channels/${channelId}/videos`, {
+          signal: controller.signal,
+        });
         const json = await res.json();
-        if (!cancelled) setVideos(json.videos ?? []);
-      } finally {
-        if (!cancelled) setLoading(false);
+        setVideos(json.videos ?? []);
+        setLoading(false);
+      } catch {
+        // aborted
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [channelId]);
+    return () => controller.abort();
+  }, [channelId, refreshKey]);
 
   if (loading) {
     return (

@@ -5,7 +5,7 @@ import { getDb, isDatabaseConfigured } from "@/db";
 import { appSettings, channels, syncLogs, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { DEMO_USERS_LIST } from "@/services/demo-data";
-import { getUsdToVndRate } from "@/services/exchange-rate";
+import { getUsdToVndRate, invalidateUsdToVndCache } from "@/services/exchange-rate";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -129,6 +129,7 @@ export async function PATCH(req: Request) {
           updatedAt: new Date(),
         },
       });
+    invalidateUsdToVndCache();
   }
 
   return NextResponse.json({ ok: true });

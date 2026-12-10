@@ -77,32 +77,30 @@ function ChannelDetailInner({
   onUpdated: () => void;
 }) {
   const [activeTab, setActiveTab] = useState<TabId>("analytics");
-  const [loading, setLoading] = useState(true);
   const [reloadTick, setReloadTick] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [detail, setDetail] = useState<DetailPayload | null>(null);
 
+  // Re-fetch silently (keeps current content on screen, no flicker)
   const loadDetail = useCallback(() => {
-    setLoading(true);
     setReloadTick((t) => t + 1);
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     (async () => {
       try {
-        const res = await fetch(`/api/channels/${channelId}`);
-        const json = (await res.json()) as DetailPayload;
-        if (!cancelled) setDetail(json);
-      } finally {
-        if (!cancelled) setLoading(false);
+        const res = await fetch(`/api/channels/${channelId}`, {
+          signal: controller.signal,
+        });
+        if (res.ok) setDetail((await res.json()) as DetailPayload);
+      } catch {
+        // aborted
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [channelId, reloadTick]);
 
   const handleSync = async () => {
@@ -266,29 +264,29 @@ function ChannelDetailInner({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5">
-          {loading || !detail?.channel ? (
+          {/* Analytics & Video only need the channel id -> start loading them
+              immediately, in parallel with the channel detail request. */}
+          {activeTab === "analytics" && (
+            <AnalyticsTab
+              channelId={channelId}
+              canEdit={detail?.canEdit ?? false}
+              refreshKey={reloadTick}
+              onRefreshParent={() => {
+                loadDetail();
+                onUpdated();
+              }}
+            />
+          )}
+          {activeTab === "videos" && (
+            <VideosTab channelId={channelId} refreshKey={reloadTick} />
+          )}
+          {activeTab !== "analytics" && activeTab !== "videos" && !detail?.channel ? (
             <div className="h-64 flex items-center justify-center text-slate-500 gap-2 text-sm">
               <Loader2 className="h-5 w-5 animate-spin" />
               <span>Đang tải chi tiết kênh...</span>
             </div>
-          ) : (
+          ) : detail?.channel ? (
             <>
-              {activeTab === "analytics" && (
-                <AnalyticsTab
-                  channelId={detail.channel.id}
-                  canEdit={detail.canEdit}
-                  googleEmail={detail.channel.googleEmail}
-                  googleStatus={detail.channel.googleConnectionStatus}
-                  refreshTokenExpiresAt={detail.channel.refreshTokenExpiresAt}
-                  onRefreshParent={() => {
-                    loadDetail();
-                    onUpdated();
-                  }}
-                />
-              )}
-              {activeTab === "videos" && (
-                <VideosTab channelId={detail.channel.id} />
-              )}
               {activeTab === "info" && (
                 <InfoTab
                   channel={detail.channel}
@@ -330,7 +328,7 @@ function ChannelDetailInner({
                 <AuditLogsTab channelId={detail.channel.id} />
               )}
             </>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

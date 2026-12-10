@@ -1,4 +1,4 @@
-import { and, eq, gte, lte } from "drizzle-orm";
+import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb, isDatabaseConfigured } from "@/db";
 import {
@@ -66,6 +66,8 @@ export async function GET(
         ch.googleConnectionStatus === "connected" ||
         ch.googleConnectionStatus === "expiring_soon",
       connectionStatus: ch.googleConnectionStatus,
+      googleEmail: ch.googleEmail,
+      refreshTokenExpiresAt: ch.refreshTokenExpiresAt,
       exchangeRate: demo.exchangeRate,
       kpis: {
         views: totalViews,
@@ -88,7 +90,50 @@ export async function GET(
   }
 
   const db = getDb();
-  const [channel] = await db.select().from(channels).where(eq(channels.id, id)).limit(1);
+  const twelveMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 11, 1)
+    .toISOString()
+    .slice(0, 10);
+
+  // Channel lookup, FX rate, period metrics and the 12-month revenue rollup are
+  // independent -> fetch concurrently (1 round trip). Data is only returned
+  // after the RBAC check below passes.
+  const [[row], { rate }, periodRows, rows12m] = await Promise.all([
+    db
+      .select({ channel: channels, conn: channelGoogleConnections })
+      .from(channels)
+      .leftJoin(channelGoogleConnections, eq(channels.id, channelGoogleConnections.channelId))
+      .where(eq(channels.id, id))
+      .limit(1),
+    getUsdToVndRate(),
+    db
+      .select()
+      .from(channelDailyMetrics)
+      .where(
+        and(
+          eq(channelDailyMetrics.channelId, id),
+          gte(channelDailyMetrics.metricDate, from),
+          lte(channelDailyMetrics.metricDate, to)
+        )
+      )
+      .orderBy(channelDailyMetrics.metricDate),
+    showRevenue
+      ? db
+          .select({
+            month: sql<string>`to_char(${channelDailyMetrics.metricDate}, 'YYYY-MM')`,
+            revenueUsd: sql<string>`COALESCE(SUM(${channelDailyMetrics.revenueUsd}), 0)`,
+          })
+          .from(channelDailyMetrics)
+          .where(
+            and(
+              eq(channelDailyMetrics.channelId, id),
+              gte(channelDailyMetrics.metricDate, twelveMonthsAgo)
+            )
+          )
+          .groupBy(sql`1`)
+      : Promise.resolve([] as { month: string; revenueUsd: string }[]),
+  ]);
+
+  const channel = row?.channel;
   if (!channel) {
     return NextResponse.json({ error: "Không tìm thấy kênh" }, { status: 404 });
   }
@@ -96,49 +141,9 @@ export async function GET(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const [conn] = await db
-    .select()
-    .from(channelGoogleConnections)
-    .where(eq(channelGoogleConnections.channelId, id))
-    .limit(1);
-
+  const conn = row.conn;
   const isConnected =
     conn?.status === "connected" || conn?.status === "expiring_soon";
-
-  const { rate } = await getUsdToVndRate();
-
-  const periodRows = await db
-    .select()
-    .from(channelDailyMetrics)
-    .where(
-      and(
-        eq(channelDailyMetrics.channelId, id),
-        gte(channelDailyMetrics.metricDate, from),
-        lte(channelDailyMetrics.metricDate, to)
-      )
-    )
-    .orderBy(channelDailyMetrics.metricDate);
-
-  // Separate 12-month revenue query (independent from top filter)
-  const twelveMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 11, 1)
-    .toISOString()
-    .slice(0, 10);
-
-  const rows12m = showRevenue
-    ? await db
-        .select({
-          metricDate: channelDailyMetrics.metricDate,
-          revenueUsd: channelDailyMetrics.revenueUsd,
-          revenueVnd: channelDailyMetrics.revenueVnd,
-        })
-        .from(channelDailyMetrics)
-        .where(
-          and(
-            eq(channelDailyMetrics.channelId, id),
-            gte(channelDailyMetrics.metricDate, twelveMonthsAgo)
-          )
-        )
-    : [];
 
   const monthlyMap = new Map<string, { month: string; revenueUsd: number; revenueVnd: number }>();
   for (let m = 11; m >= 0; m--) {
@@ -149,8 +154,7 @@ export async function GET(
   }
 
   for (const r of rows12m) {
-    const key = r.metricDate.slice(0, 7);
-    const bucket = monthlyMap.get(key);
+    const bucket = monthlyMap.get(r.month);
     if (bucket) {
       const usd = Number(r.revenueUsd ?? 0);
       bucket.revenueUsd += usd;
@@ -185,6 +189,8 @@ export async function GET(
     showRevenue,
     isConnected,
     connectionStatus: conn?.status ?? "disconnected",
+    googleEmail: conn?.googleEmail ?? null,
+    refreshTokenExpiresAt: conn?.refreshTokenExpiresAt?.toISOString() ?? null,
     exchangeRate: rate,
     kpis: {
       views: isConnected ? totalViews : 0,

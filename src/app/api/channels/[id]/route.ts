@@ -37,24 +37,33 @@ export async function GET(
   }
 
   const db = getDb();
-  const [row] = await db
-    .select({
-      channel: channels,
-      marketName: markets.name,
-      marketColor: markets.color,
-      managerName: users.fullName,
-      googleStatus: channelGoogleConnections.status,
-      googleEmail: channelGoogleConnections.googleEmail,
-      googleConnectedAt: channelGoogleConnections.connectedAt,
-      refreshTokenExpiresAt: channelGoogleConnections.refreshTokenExpiresAt,
-      googleLastError: channelGoogleConnections.lastError,
-    })
-    .from(channels)
-    .leftJoin(markets, eq(channels.marketId, markets.id))
-    .leftJoin(users, eq(channels.managerId, users.id))
-    .leftJoin(channelGoogleConnections, eq(channels.id, channelGoogleConnections.channelId))
-    .where(eq(channels.id, id))
-    .limit(1);
+  // Lookups (markets/users) are public reference data; fetch them together
+  // with the channel so the panel loads in a single round trip.
+  const [[row], marketList, userList] = await Promise.all([
+    db
+      .select({
+        channel: channels,
+        marketName: markets.name,
+        marketColor: markets.color,
+        managerName: users.fullName,
+        googleStatus: channelGoogleConnections.status,
+        googleEmail: channelGoogleConnections.googleEmail,
+        googleConnectedAt: channelGoogleConnections.connectedAt,
+        refreshTokenExpiresAt: channelGoogleConnections.refreshTokenExpiresAt,
+        googleLastError: channelGoogleConnections.lastError,
+      })
+      .from(channels)
+      .leftJoin(markets, eq(channels.marketId, markets.id))
+      .leftJoin(users, eq(channels.managerId, users.id))
+      .leftJoin(channelGoogleConnections, eq(channels.id, channelGoogleConnections.channelId))
+      .where(eq(channels.id, id))
+      .limit(1),
+    db.select().from(markets).orderBy(markets.name),
+    db
+      .select({ id: users.id, fullName: users.fullName, email: users.email, role: users.role })
+      .from(users)
+      .orderBy(users.fullName),
+  ]);
 
   if (!row) {
     return NextResponse.json({ error: "Không tìm thấy kênh" }, { status: 404 });
@@ -68,14 +77,6 @@ export async function GET(
   ) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
-
-  const [marketList, userList] = await Promise.all([
-    db.select().from(markets).orderBy(markets.name),
-    db
-      .select({ id: users.id, fullName: users.fullName, email: users.email, role: users.role })
-      .from(users)
-      .orderBy(users.fullName),
-  ]);
 
   return NextResponse.json({
     channel: {

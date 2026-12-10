@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { count, eq } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { getDb, isDatabaseConfigured } from "@/db";
@@ -46,7 +47,11 @@ const DEMO_USERS: Record<string, AppUser> = {
   },
 };
 
-export async function getCurrentUser(): Promise<AppUser | null> {
+/**
+ * Resolve the signed-in user. Wrapped in React `cache` so that a layout, a page
+ * and nested server components share a single lookup per request.
+ */
+export const getCurrentUser = cache(async (): Promise<AppUser | null> => {
   if (!isDatabaseConfigured() || !isSupabaseConfigured()) {
     const cookieStore = await cookies();
     const demoRole = cookieStore.get("demo_role")?.value ?? "admin";
@@ -54,13 +59,20 @@ export async function getCurrentUser(): Promise<AppUser | null> {
   }
 
   const supabase = await createSupabaseServerClient();
-  const {
-    data: { user: authUser },
-  } = await supabase.auth.getUser();
+  // getClaims() verifies the JWT locally (cached JWKS) instead of calling the
+  // Supabase Auth server on every request like getUser() does.
+  const { data: claimsData } = await supabase.auth.getClaims();
+  const claims = claimsData?.claims;
 
-  if (!authUser || !authUser.email) {
+  if (!claims?.sub || !claims.email) {
     return null;
   }
+
+  const authUser = {
+    id: claims.sub as string,
+    email: claims.email as string,
+    user_metadata: (claims.user_metadata ?? {}) as Record<string, unknown>,
+  };
 
   const db = getDb();
   const [existing] = await db
@@ -112,7 +124,7 @@ export async function getCurrentUser(): Promise<AppUser | null> {
     role: row.role as UserRole,
     canViewRevenue: row.canViewRevenue,
   };
-}
+});
 
 export function canViewAllChannels(user: AppUser): boolean {
   return user.role === "admin";

@@ -26,7 +26,6 @@ export function parseFilterParams(searchParams: URLSearchParams): ChannelFilterI
     statuses: splitParam("status"),
     monetizations: splitParam("monetization"),
     creations: splitParam("creation"),
-    ownerships: splitParam("ownership"),
     marketId: searchParams.get("marketId") ?? undefined,
     pendingOnly: searchParams.get("pendingOnly") === "true",
     sortBy: searchParams.get("sortBy") ?? "24h",
@@ -64,7 +63,6 @@ const AddChannelsSchema = z.object({
   status: z.string().default("Chưa Làm"),
   monetizationStatus: z.string().default("Chưa gán"),
   creationStatus: z.string().default("Đã tạo kênh"),
-  ownershipType: z.string().default("Nội bộ"),
   marketId: z.string().uuid().nullable().optional(),
   managerId: z.string().uuid().nullable().optional(),
   cmsNetwork: z.string().nullable().optional(),
@@ -180,7 +178,6 @@ export async function POST(req: Request) {
         status: parsedBody.data.status,
         monetizationStatus: parsedBody.data.monetizationStatus,
         creationStatus: parsedBody.data.creationStatus,
-        ownershipType: parsedBody.data.ownershipType,
         marketId: parsedBody.data.marketId ?? null,
         managerId: effectiveManagerId,
         managerAssignedAt: effectiveManagerId

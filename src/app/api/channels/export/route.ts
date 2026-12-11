@@ -41,7 +41,7 @@ export async function GET(req: Request) {
     "Trạng thái",
     "Kiếm tiền",
     "Thị trường",
-    "Network CMS/MCN",
+    "GA - CMS",
     "Quản lý kênh",
     "Đang chạy ADS",
     "Kết nối Google",

@@ -157,6 +157,15 @@ export function canUserViewRevenue(user: AppUser): boolean {
   return user.canViewRevenue;
 }
 
-export function canViewStreamKey(user: AppUser): boolean {
-  return user.role === "admin" || user.role === "manager";
+export function canViewChannelCredentials(
+  user: AppUser,
+  channel: { managerId: string | null }
+): boolean {
+  if (user.role === "admin") return true;
+  if (user.role === "manager" && channel.managerId === user.id) return true;
+  return false;
+}
+
+export function canManageGoogleOAuth(user: AppUser): boolean {
+  return user.role === "admin";
 }

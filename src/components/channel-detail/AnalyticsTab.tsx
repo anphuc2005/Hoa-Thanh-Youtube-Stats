@@ -37,7 +37,7 @@ import {
 
 interface AnalyticsTabProps {
   channelId: string;
-  canEdit: boolean;
+  canManageOAuth: boolean;
   /** Bump to force a re-fetch (e.g. after "Cập nhật" / disconnect). */
   refreshKey?: number;
   onRefreshParent: () => void;
@@ -81,7 +81,7 @@ interface AnalyticsResponse {
 
 export function AnalyticsTab({
   channelId,
-  canEdit,
+  canManageOAuth,
   refreshKey = 0,
   onRefreshParent,
 }: AnalyticsTabProps) {
@@ -237,13 +237,15 @@ export function AnalyticsTab({
                 </span>
               </div>
               <p className="text-slate-600">
-                Lượt xem và doanh thu hiển thị 0 là do chưa kết nối Google OAuth để lấy dữ liệu Analytics riêng tư (vẫn cập nhật được tổng Subscriber & Video công khai).
+                {canManageOAuth
+                  ? "Lượt xem và doanh thu hiển thị 0 là do chưa kết nối Google OAuth để lấy dữ liệu Analytics riêng tư (vẫn cập nhật được tổng Subscriber & Video công khai)."
+                  : "Kênh chưa kết nối Google Analytics nên lượt xem và doanh thu hiển thị 0. Liên hệ Admin để kết nối tự động."}
               </p>
             </>
           )}
         </div>
 
-        {canEdit && (
+        {canManageOAuth && (
           <div className="flex items-center gap-2">
             {(googleStatus === "disconnected" ||
               googleStatus === "expired" ||

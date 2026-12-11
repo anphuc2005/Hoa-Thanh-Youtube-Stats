@@ -7,7 +7,7 @@ import {
   channelGoogleConnections,
   channels,
 } from "@/db/schema";
-import { canEditChannel, getCurrentUser } from "@/lib/auth";
+import { canManageGoogleOAuth, getCurrentUser } from "@/lib/auth";
 
 const DisconnectSchema = z.object({
   channelId: z.string().uuid(),
@@ -38,8 +38,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Không tìm thấy kênh" }, { status: 404 });
   }
 
-  if (!canEditChannel(user, { managerId: channel.managerId })) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  if (!canManageGoogleOAuth(user)) {
+    return NextResponse.json({ error: "Chỉ Admin mới có quyền ngắt kết nối Google" }, { status: 403 });
   }
 
   await db

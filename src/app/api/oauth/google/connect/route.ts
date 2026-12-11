@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb, isDatabaseConfigured } from "@/db";
 import { channels } from "@/db/schema";
-import { canEditChannel, getCurrentUser } from "@/lib/auth";
+import { canManageGoogleOAuth, getCurrentUser } from "@/lib/auth";
 import { encryptSecret } from "@/lib/crypto";
 import { buildGoogleAuthUrl } from "@/services/youtube-analytics";
 
@@ -34,8 +34,8 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Không tìm thấy kênh" }, { status: 404 });
   }
 
-  if (!canEditChannel(user, { managerId: channel.managerId })) {
-    return NextResponse.json({ error: "Không có quyền kết nối Google cho kênh này" }, { status: 403 });
+  if (!canManageGoogleOAuth(user)) {
+    return NextResponse.json({ error: "Chỉ Admin mới có quyền kết nối Google" }, { status: 403 });
   }
 
   const statePayload = JSON.stringify({

@@ -6,7 +6,6 @@ import {
   CHANNEL_STATUSES,
   CREATION_STATUSES,
   MONETIZATION_STATUSES,
-  OWNERSHIP_TYPES,
 } from "@/lib/constants";
 
 interface AddChannelModalProps {
@@ -30,7 +29,6 @@ export function AddChannelModal({
   const [status, setStatus] = useState<string>("Chưa Làm");
   const [monetizationStatus, setMonetizationStatus] = useState<string>("Chưa gán");
   const [creationStatus, setCreationStatus] = useState<string>("Đã tạo kênh");
-  const [ownershipType, setOwnershipType] = useState<string>("Nội bộ");
   const [marketId, setMarketId] = useState<string>("");
   const [managerId, setManagerId] = useState<string>("");
   const [cmsNetwork, setCmsNetwork] = useState("");
@@ -67,7 +65,6 @@ export function AddChannelModal({
           status,
           monetizationStatus,
           creationStatus,
-          ownershipType,
           marketId: marketId || null,
           managerId: managerId || null,
           cmsNetwork: cmsNetwork.trim() || null,
@@ -223,23 +220,6 @@ export function AddChannelModal({
 
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">
-                Quyền sở hữu
-              </label>
-              <select
-                value={ownershipType}
-                onChange={(e) => setOwnershipType(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-              >
-                {OWNERSHIP_TYPES.map((o) => (
-                  <option key={o} value={o}>
-                    {o}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
                 Tạo kênh
               </label>
               <select
@@ -259,13 +239,13 @@ export function AddChannelModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">
-                Network CMS / MCN
+                GA - CMS
               </label>
               <input
                 type="text"
                 value={cmsNetwork}
                 onChange={(e) => setCmsNetwork(e.target.value)}
-                placeholder="VD: Beo MCN (để trống nếu không)"
+                placeholder="VD: GA Hoa Thanh 01 / CMS (để trống nếu không)"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>

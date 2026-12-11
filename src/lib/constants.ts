@@ -22,19 +22,12 @@ export const CREATION_STATUSES = [
   "Chưa gán",
 ] as const;
 
-export const OWNERSHIP_TYPES = [
-  "Đối tác",
-  "Nội bộ",
-  "Chưa gán",
-] as const;
-
 export const GROUP_BY_OPTIONS = [
   { value: "none", label: "Không gom nhóm" },
   { value: "manager", label: "Quản lý kênh" },
   { value: "status", label: "Trạng thái" },
   { value: "monetization", label: "Kiếm tiền" },
   { value: "creation", label: "Tạo kênh" },
-  { value: "ownership", label: "Quyền sở hữu" },
 ] as const;
 
 export const OVERVIEW_PRESETS = [
@@ -49,21 +42,6 @@ export const ANALYTICS_PRESETS = [
   { value: "28d", label: "28 ngày gần nhất" },
   { value: "90d", label: "90 ngày gần nhất" },
   { value: "custom", label: "Tùy chọn" },
-] as const;
-
-export const RESOURCE_CATEGORIES = [
-  { value: "drive", label: "Google Drive" },
-  { value: "canva", label: "Canva" },
-  { value: "sheet", label: "Google Sheet" },
-  { value: "doc", label: "Tài liệu" },
-  { value: "folder", label: "Thư mục" },
-  { value: "other", label: "Khác" },
-] as const;
-
-export const TASK_STATUSES = [
-  { value: "todo", label: "Cần làm" },
-  { value: "in_progress", label: "Đang làm" },
-  { value: "done", label: "Hoàn thành" },
 ] as const;
 
 export const STATUS_BADGE_MAP: Record<string, string> = {

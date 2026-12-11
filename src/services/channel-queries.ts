@@ -11,7 +11,6 @@ import {
   CHANNEL_STATUSES,
   CREATION_STATUSES,
   MONETIZATION_STATUSES,
-  OWNERSHIP_TYPES,
 } from "@/lib/constants";
 import { normalizeVietnamese } from "@/lib/utils";
 import { DEMO_CHANNELS, DEMO_MARKETS, DEMO_USERS_LIST } from "@/services/demo-data";
@@ -21,7 +20,6 @@ export interface ChannelFilterInput {
   statuses?: string[];
   monetizations?: string[];
   creations?: string[];
-  ownerships?: string[];
   marketId?: string;
   pendingOnly?: boolean;
   sortBy?: string;
@@ -42,7 +40,6 @@ export interface ChannelListItem {
   status: string;
   monetizationStatus: string;
   creationStatus: string;
-  ownershipType: string;
   marketId: string | null;
   marketName: string | null;
   marketColor: string | null;
@@ -66,7 +63,6 @@ export interface FacetCounts {
   status: Record<string, number>;
   monetization: Record<string, number>;
   creation: Record<string, number>;
-  ownership: Record<string, number>;
 }
 
 export interface ChannelQueryResult {
@@ -81,12 +77,10 @@ function buildEmptyFacets(): FacetCounts {
   const status: Record<string, number> = {};
   const monetization: Record<string, number> = {};
   const creation: Record<string, number> = {};
-  const ownership: Record<string, number> = {};
   for (const s of CHANNEL_STATUSES) status[s] = 0;
   for (const m of MONETIZATION_STATUSES) monetization[m] = 0;
   for (const c of CREATION_STATUSES) creation[c] = 0;
-  for (const o of OWNERSHIP_TYPES) ownership[o] = 0;
-  return { totalAll: 0, status, monetization, creation, ownership };
+  return { totalAll: 0, status, monetization, creation };
 }
 
 function isUserOnline(lastSeen: Date | null | undefined): boolean {
@@ -132,9 +126,6 @@ export function buildChannelWhere(
   }
   if (filters.creations?.length) {
     conditions.push(inArray(channels.creationStatus, filters.creations));
-  }
-  if (filters.ownerships?.length) {
-    conditions.push(inArray(channels.ownershipType, filters.ownerships));
   }
   if (filters.marketId) {
     conditions.push(eq(channels.marketId, filters.marketId));
@@ -245,7 +236,6 @@ function queryDemoChannels(
     status: c.status,
     monetizationStatus: c.monetizationStatus,
     creationStatus: c.creationStatus,
-    ownershipType: c.ownershipType,
     marketId: c.marketId,
     marketName: c.marketName,
     marketColor: c.marketColor,
@@ -271,7 +261,6 @@ function queryDemoChannels(
     facets.monetization[c.monetizationStatus] =
       (facets.monetization[c.monetizationStatus] ?? 0) + 1;
     facets.creation[c.creationStatus] = (facets.creation[c.creationStatus] ?? 0) + 1;
-    facets.ownership[c.ownershipType] = (facets.ownership[c.ownershipType] ?? 0) + 1;
   }
 
   const normSearch = filters.search ? normalizeVietnamese(filters.search) : "";
@@ -293,9 +282,6 @@ function queryDemoChannels(
       return false;
     }
     if (filters.creations?.length && !filters.creations.includes(c.creationStatus)) {
-      return false;
-    }
-    if (filters.ownerships?.length && !filters.ownerships.includes(c.ownershipType)) {
       return false;
     }
     if (filters.marketId && c.marketId !== filters.marketId) return false;
@@ -350,7 +336,6 @@ export async function queryChannelsWithFacets(
         status: channels.status,
         monetizationStatus: channels.monetizationStatus,
         creationStatus: channels.creationStatus,
-        ownershipType: channels.ownershipType,
         n: count(),
       })
       .from(channels)
@@ -358,8 +343,7 @@ export async function queryChannelsWithFacets(
       .groupBy(
         channels.status,
         channels.monetizationStatus,
-        channels.creationStatus,
-        channels.ownershipType
+        channels.creationStatus
       ),
 
     db.select({ total: count() }).from(channels).where(where),
@@ -378,7 +362,6 @@ export async function queryChannelsWithFacets(
         status: channels.status,
         monetizationStatus: channels.monetizationStatus,
         creationStatus: channels.creationStatus,
-        ownershipType: channels.ownershipType,
         marketId: channels.marketId,
         marketName: markets.name,
         marketColor: markets.color,
@@ -428,7 +411,6 @@ export async function queryChannelsWithFacets(
     facets.monetization[r.monetizationStatus] =
       (facets.monetization[r.monetizationStatus] ?? 0) + n;
     facets.creation[r.creationStatus] = (facets.creation[r.creationStatus] ?? 0) + n;
-    facets.ownership[r.ownershipType] = (facets.ownership[r.ownershipType] ?? 0) + n;
   }
 
   const items: ChannelListItem[] = rows.map((r) => ({
@@ -443,7 +425,6 @@ export async function queryChannelsWithFacets(
     status: r.status,
     monetizationStatus: r.monetizationStatus,
     creationStatus: r.creationStatus,
-    ownershipType: r.ownershipType,
     marketId: r.marketId,
     marketName: r.marketName ?? null,
     marketColor: r.marketColor ?? null,

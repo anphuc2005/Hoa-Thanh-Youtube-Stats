@@ -1,5 +1,6 @@
--- Supabase / PostgreSQL Initialization Script
--- Chạy file này trong Supabase SQL Editor (hoặc dùng `npx drizzle-kit push`)
+-- Supabase / PostgreSQL Initialization Script (Clean Schema v2)
+-- Dùng khi khởi tạo mới hoàn toàn trên Supabase SQL Editor.
+-- Nếu DB đã tồn tại từ v1, hãy chạy file `supabase/migration_002.sql` thay vì file này.
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 CREATE EXTENSION IF NOT EXISTS "unaccent";
@@ -39,18 +40,17 @@ CREATE TABLE IF NOT EXISTS channels (
   status text NOT NULL DEFAULT 'Chưa Làm',
   monetization_status text NOT NULL DEFAULT 'Chưa gán',
   creation_status text NOT NULL DEFAULT 'Đã tạo kênh',
-  ownership_type text NOT NULL DEFAULT 'Chưa gán',
   market_id uuid REFERENCES markets(id) ON DELETE SET NULL,
   cms_network text,
   manager_id uuid REFERENCES users(id) ON DELETE SET NULL,
-  manager_role text,
   manager_assigned_at date,
-  partner_name text,
   managed_since date,
-  drive_url text,
-  canva_url text,
   notes text,
   is_running_ads boolean NOT NULL DEFAULT false,
+  account_email text,
+  encrypted_account_password text,
+  recovery_email text,
+  encrypted_two_factor_secret text,
   views_28d bigint NOT NULL DEFAULT 0,
   latest_day_views bigint NOT NULL DEFAULT 0,
   latest_day_date date,
@@ -115,50 +115,6 @@ CREATE TABLE IF NOT EXISTS channel_videos (
 
 CREATE UNIQUE INDEX IF NOT EXISTS channel_video_unique_idx ON channel_videos(channel_id, youtube_video_id);
 CREATE INDEX IF NOT EXISTS channel_video_published_idx ON channel_videos(channel_id, published_at);
-
-CREATE TABLE IF NOT EXISTS channel_tasks (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  channel_id uuid NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
-  title text NOT NULL,
-  description text,
-  assignee_id uuid REFERENCES users(id) ON DELETE SET NULL,
-  due_date date,
-  status text NOT NULL DEFAULT 'todo',
-  created_by uuid REFERENCES users(id) ON DELETE SET NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS channel_resources (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  channel_id uuid NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
-  title text NOT NULL,
-  category text NOT NULL DEFAULT 'drive',
-  url text NOT NULL,
-  note text,
-  created_by uuid REFERENCES users(id) ON DELETE SET NULL,
-  created_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS channel_comments (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  channel_id uuid NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
-  author_id uuid REFERENCES users(id) ON DELETE SET NULL,
-  content text NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS channel_live_setups (
-  channel_id uuid PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE,
-  stream_url text,
-  encrypted_stream_key text,
-  resolution_preset text DEFAULT '1080p60',
-  checklist jsonb NOT NULL DEFAULT '[]'::jsonb,
-  notes text,
-  updated_by uuid REFERENCES users(id) ON DELETE SET NULL,
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
 
 CREATE TABLE IF NOT EXISTS channel_audit_logs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

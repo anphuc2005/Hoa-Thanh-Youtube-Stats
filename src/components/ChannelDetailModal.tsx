@@ -5,7 +5,6 @@ import {
   X,
   RefreshCw,
   ExternalLink,
-  MessageSquare,
   Trash2,
   MoreVertical,
   Loader2,
@@ -15,11 +14,7 @@ import { AnalyticsTab } from "./channel-detail/AnalyticsTab";
 import { VideosTab } from "./channel-detail/VideosTab";
 import {
   AuditLogsTab,
-  CommentsTab,
   InfoTab,
-  LiveSetupTab,
-  ResourcesTab,
-  TasksTab,
   type ChannelInfoDetail,
 } from "./channel-detail/WorkspaceTabs";
 
@@ -30,15 +25,7 @@ interface ChannelDetailModalProps {
   onUpdated: () => void;
 }
 
-type TabId =
-  | "analytics"
-  | "videos"
-  | "info"
-  | "tasks"
-  | "resources"
-  | "live"
-  | "comments"
-  | "history";
+type TabId = "analytics" | "videos" | "info" | "history";
 
 interface DetailPayload {
   channel: ChannelInfoDetail & {
@@ -50,6 +37,8 @@ interface DetailPayload {
   markets: { id: string; name: string }[];
   users: { id: string; fullName: string }[];
   canEdit: boolean;
+  canViewCredentials: boolean;
+  canManageOAuth: boolean;
 }
 
 export function ChannelDetailModal(props: ChannelDetailModalProps) {
@@ -83,7 +72,6 @@ function ChannelDetailInner({
   const [menuOpen, setMenuOpen] = useState(false);
   const [detail, setDetail] = useState<DetailPayload | null>(null);
 
-  // Re-fetch silently (keeps current content on screen, no flicker)
   const loadDetail = useCallback(() => {
     setReloadTick((t) => t + 1);
   }, []);
@@ -138,10 +126,6 @@ function ChannelDetailInner({
     { id: "analytics", label: "Analytics" },
     { id: "videos", label: "Video" },
     { id: "info", label: "Thông tin" },
-    { id: "tasks", label: "Công việc" },
-    { id: "resources", label: "Tài nguyên & Thư mục" },
-    { id: "live", label: "Live Setup" },
-    { id: "comments", label: "Thảo luận" },
     { id: "history", label: "Lịch sử" },
   ];
 
@@ -188,14 +172,6 @@ function ChannelDetailInner({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => setActiveTab("comments")}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <MessageSquare className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Mở thảo luận</span>
-            </button>
-
             {detail?.canEdit && (
               <button
                 onClick={handleSync}
@@ -264,12 +240,10 @@ function ChannelDetailInner({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5">
-          {/* Analytics & Video only need the channel id -> start loading them
-              immediately, in parallel with the channel detail request. */}
           {activeTab === "analytics" && (
             <AnalyticsTab
               channelId={channelId}
-              canEdit={detail?.canEdit ?? false}
+              canManageOAuth={detail?.canManageOAuth ?? userRole === "admin"}
               refreshKey={reloadTick}
               onRefreshParent={() => {
                 loadDetail();
@@ -289,39 +263,16 @@ function ChannelDetailInner({
             <>
               {activeTab === "info" && (
                 <InfoTab
+                  key={detail.channel.id}
                   channel={detail.channel}
                   markets={detail.markets}
                   users={detail.users}
                   canEdit={detail.canEdit}
+                  canViewCredentials={detail.canViewCredentials}
                   onSaved={() => {
                     loadDetail();
                     onUpdated();
                   }}
-                />
-              )}
-              {activeTab === "tasks" && (
-                <TasksTab
-                  channelId={detail.channel.id}
-                  users={detail.users}
-                  canEdit={detail.canEdit}
-                />
-              )}
-              {activeTab === "resources" && (
-                <ResourcesTab
-                  channelId={detail.channel.id}
-                  canEdit={detail.canEdit}
-                />
-              )}
-              {activeTab === "live" && (
-                <LiveSetupTab
-                  channelId={detail.channel.id}
-                  canEdit={detail.canEdit}
-                />
-              )}
-              {activeTab === "comments" && (
-                <CommentsTab
-                  channelId={detail.channel.id}
-                  canComment={userRole !== "viewer"}
                 />
               )}
               {activeTab === "history" && (

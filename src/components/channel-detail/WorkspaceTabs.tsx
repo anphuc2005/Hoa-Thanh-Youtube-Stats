@@ -1,29 +1,99 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
-  CheckCircle2,
-  Circle,
-  ExternalLink,
-  FolderOpen,
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
   History,
+  KeyRound,
   Loader2,
-  MessageSquare,
-  Plus,
-  Radio,
+  Lock,
   Save,
-  Send,
-  Trash2,
+  ShieldCheck,
 } from "lucide-react";
 import {
   CHANNEL_STATUSES,
   CREATION_STATUSES,
   MONETIZATION_STATUSES,
-  OWNERSHIP_TYPES,
-  RESOURCE_CATEGORIES,
-  TASK_STATUSES,
 } from "@/lib/constants";
-import { formatExactNumber, formatFullDate } from "@/lib/utils";
+import { generateTotp, isValidBase32Secret } from "@/lib/totp";
+import { formatExactNumber } from "@/lib/utils";
+
+/* -------------------- LIVE 2FA TOTP WIDGET -------------------- */
+function LiveTotpBox({ secret }: { secret: string }) {
+  const [totp, setTotp] = useState<{ code: string; secondsLeft: number } | null>(
+    null
+  );
+  const [copied, setCopied] = useState(false);
+
+  const valid = isValidBase32Secret(secret);
+
+  useEffect(() => {
+    if (!valid) return;
+    let cancelled = false;
+
+    const update = async () => {
+      const res = await generateTotp(secret);
+      if (!cancelled) setTotp(res);
+    };
+
+    void update();
+    const timer = setInterval(() => {
+      void update();
+    }, 1000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [secret, valid]);
+
+  if (!valid || !totp) return null;
+
+  const formattedCode = `${totp.code.slice(0, 3)} ${totp.code.slice(3)}`;
+
+  const handleCopyOtp = async () => {
+    await navigator.clipboard.writeText(totp.code);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  return (
+    <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 flex items-center justify-between gap-3">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+        <div>
+          <p className="text-[11px] text-emerald-700 font-medium">
+            Mã OTP 6 số (còn {totp.secondsLeft}s)
+          </p>
+          <p className="text-lg font-bold font-mono tracking-wider text-emerald-900 tabular-nums">
+            {formattedCode}
+          </p>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onClick={handleCopyOtp}
+        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white border border-emerald-300 text-xs font-medium text-emerald-800 hover:bg-emerald-100 shrink-0"
+      >
+        {copied ? (
+          <>
+            <Check className="h-3.5 w-3.5 text-emerald-600" />
+            <span>Đã copy</span>
+          </>
+        ) : (
+          <>
+            <Copy className="h-3.5 w-3.5" />
+            <span>Copy OTP</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
+}
 
 /* -------------------- TAB THÔNG TIN -------------------- */
 export interface ChannelInfoDetail {
@@ -35,18 +105,17 @@ export interface ChannelInfoDetail {
   status: string;
   monetizationStatus: string;
   creationStatus: string;
-  ownershipType: string;
   marketId: string | null;
   cmsNetwork: string | null;
   managerId: string | null;
-  managerRole: string | null;
   managerAssignedAt: string | null;
-  partnerName: string | null;
   managedSince: string | null;
-  driveUrl: string | null;
-  canvaUrl: string | null;
   notes: string | null;
   isRunningAds: boolean;
+  accountEmail: string | null;
+  accountPassword: string | null;
+  recoveryEmail: string | null;
+  twoFactorSecret: string | null;
 }
 
 export function InfoTab({
@@ -54,55 +123,73 @@ export function InfoTab({
   markets,
   users,
   canEdit,
+  canViewCredentials,
   onSaved,
 }: {
   channel: ChannelInfoDetail;
   markets: { id: string; name: string }[];
   users: { id: string; fullName: string }[];
   canEdit: boolean;
+  canViewCredentials: boolean;
   onSaved: () => void;
 }) {
   const [form, setForm] = useState({
     status: channel.status,
     monetizationStatus: channel.monetizationStatus,
     creationStatus: channel.creationStatus,
-    ownershipType: channel.ownershipType,
     marketId: channel.marketId ?? "",
     cmsNetwork: channel.cmsNetwork ?? "",
     managerId: channel.managerId ?? "",
-    managerRole: channel.managerRole ?? "",
-    managerAssignedAt: channel.managerAssignedAt ?? "",
-    partnerName: channel.partnerName ?? "",
     managedSince: channel.managedSince ?? "",
-    driveUrl: channel.driveUrl ?? "",
-    canvaUrl: channel.canvaUrl ?? "",
     notes: channel.notes ?? "",
     isRunningAds: channel.isRunningAds,
+    accountEmail: channel.accountEmail ?? "",
+    accountPassword: channel.accountPassword ?? "",
+    recoveryEmail: channel.recoveryEmail ?? "",
+    twoFactorSecret: channel.twoFactorSecret ?? "",
   });
+
+  const [showPassword, setShowPassword] = useState(false);
+  const [showTwoFactor, setShowTwoFactor] = useState(false);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+
+  const handleCopy = async (field: string, value: string) => {
+    if (!value) return;
+    await navigator.clipboard.writeText(value);
+    setCopiedField(field);
+    setTimeout(() => setCopiedField(null), 1500);
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setMsg(null);
     try {
+      const payload: Record<string, unknown> = {
+        status: form.status,
+        monetizationStatus: form.monetizationStatus,
+        creationStatus: form.creationStatus,
+        marketId: form.marketId || null,
+        cmsNetwork: form.cmsNetwork || null,
+        managerId: form.managerId || null,
+        managedSince: form.managedSince || null,
+        notes: form.notes || null,
+        isRunningAds: form.isRunningAds,
+      };
+
+      if (canViewCredentials) {
+        payload.accountEmail = form.accountEmail || null;
+        payload.accountPassword = form.accountPassword || null;
+        payload.recoveryEmail = form.recoveryEmail || null;
+        payload.twoFactorSecret = form.twoFactorSecret || null;
+      }
+
       const res = await fetch(`/api/channels/${channel.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...form,
-          marketId: form.marketId || null,
-          managerId: form.managerId || null,
-          cmsNetwork: form.cmsNetwork || null,
-          managerRole: form.managerRole || null,
-          managerAssignedAt: form.managerAssignedAt || null,
-          partnerName: form.partnerName || null,
-          managedSince: form.managedSince || null,
-          driveUrl: form.driveUrl || null,
-          canvaUrl: form.canvaUrl || null,
-          notes: form.notes || null,
-        }),
+        body: JSON.stringify(payload),
       });
       if (res.ok) {
         setMsg("Đã lưu thông tin kênh");
@@ -117,8 +204,9 @@ export function InfoTab({
   };
 
   return (
-    <form onSubmit={handleSave} className="space-y-4">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-50 rounded-xl border border-slate-200 p-3.5 text-xs">
+    <form onSubmit={handleSave} className="space-y-5">
+      {/* Summary Strip */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-white rounded-xl border border-slate-200 p-3.5 text-xs">
         <div>
           <span className="text-slate-500">Channel ID:</span>
           <p className="font-mono font-medium text-slate-900 mt-0.5">
@@ -139,201 +227,319 @@ export function InfoTab({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">
-            Trạng thái vận hành
-          </label>
-          <select
-            disabled={!canEdit}
-            value={form.status}
-            onChange={(e) => setForm({ ...form, status: e.target.value })}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
-          >
-            {CHANNEL_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-        </div>
+      {/* General Management Fields */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Thông tin vận hành
+        </h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Trạng thái vận hành
+            </label>
+            <select
+              disabled={!canEdit}
+              value={form.status}
+              onChange={(e) => setForm({ ...form, status: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+            >
+              {CHANNEL_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </div>
 
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">
-            Kiếm tiền
-          </label>
-          <select
-            disabled={!canEdit}
-            value={form.monetizationStatus}
-            onChange={(e) =>
-              setForm({ ...form, monetizationStatus: e.target.value })
-            }
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
-          >
-            {MONETIZATION_STATUSES.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-        </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Kiếm tiền
+            </label>
+            <select
+              disabled={!canEdit}
+              value={form.monetizationStatus}
+              onChange={(e) =>
+                setForm({ ...form, monetizationStatus: e.target.value })
+              }
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+            >
+              {MONETIZATION_STATUSES.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </div>
 
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">
-            Quyền sở hữu
-          </label>
-          <select
-            disabled={!canEdit}
-            value={form.ownershipType}
-            onChange={(e) => setForm({ ...form, ownershipType: e.target.value })}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
-          >
-            {OWNERSHIP_TYPES.map((o) => (
-              <option key={o} value={o}>
-                {o}
-              </option>
-            ))}
-          </select>
-        </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Tạo kênh
+            </label>
+            <select
+              disabled={!canEdit}
+              value={form.creationStatus}
+              onChange={(e) => setForm({ ...form, creationStatus: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+            >
+              {CREATION_STATUSES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
 
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">
-            Tạo kênh
-          </label>
-          <select
-            disabled={!canEdit}
-            value={form.creationStatus}
-            onChange={(e) => setForm({ ...form, creationStatus: e.target.value })}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
-          >
-            {CREATION_STATUSES.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-        </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Thị trường / Ngách
+            </label>
+            <select
+              disabled={!canEdit}
+              value={form.marketId}
+              onChange={(e) => setForm({ ...form, marketId: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+            >
+              <option value="">-- Chưa chọn --</option>
+              {markets.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </div>
 
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">
-            Thị trường / Ngách
-          </label>
-          <select
-            disabled={!canEdit}
-            value={form.marketId}
-            onChange={(e) => setForm({ ...form, marketId: e.target.value })}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
-          >
-            <option value="">-- Chưa chọn --</option>
-            {markets.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-        </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              GA - CMS
+            </label>
+            <input
+              disabled={!canEdit}
+              type="text"
+              value={form.cmsNetwork}
+              onChange={(e) => setForm({ ...form, cmsNetwork: e.target.value })}
+              placeholder="VD: GA Hoa Thanh 01 / CMS"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
+            />
+          </div>
 
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">
-            Network CMS / MCN
-          </label>
-          <input
-            disabled={!canEdit}
-            type="text"
-            value={form.cmsNetwork}
-            onChange={(e) => setForm({ ...form, cmsNetwork: e.target.value })}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
-          />
-        </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Nhân sự phụ trách
+            </label>
+            <select
+              disabled={!canEdit}
+              value={form.managerId}
+              onChange={(e) => setForm({ ...form, managerId: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+            >
+              <option value="">-- Chưa gán --</option>
+              {users.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.fullName}
+                </option>
+              ))}
+            </select>
+          </div>
 
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">
-            Nhân sự phụ trách
-          </label>
-          <select
-            disabled={!canEdit}
-            value={form.managerId}
-            onChange={(e) => setForm({ ...form, managerId: e.target.value })}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
-          >
-            <option value="">-- Chưa gán --</option>
-            {users.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.fullName}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">
-            Vai trò phụ trách
-          </label>
-          <input
-            disabled={!canEdit}
-            type="text"
-            value={form.managerRole}
-            onChange={(e) => setForm({ ...form, managerRole: e.target.value })}
-            placeholder="VD: Channel Leader / Editor"
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">
-            Ngày tiếp nhận quản lý
-          </label>
-          <input
-            disabled={!canEdit}
-            type="date"
-            value={form.managedSince}
-            onChange={(e) => setForm({ ...form, managedSince: e.target.value })}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">
-            Đối tác
-          </label>
-          <input
-            disabled={!canEdit}
-            type="text"
-            value={form.partnerName}
-            onChange={(e) => setForm({ ...form, partnerName: e.target.value })}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">
-            Thư mục Google Drive
-          </label>
-          <input
-            disabled={!canEdit}
-            type="url"
-            value={form.driveUrl}
-            onChange={(e) => setForm({ ...form, driveUrl: e.target.value })}
-            placeholder="https://drive.google.com/..."
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">
-            Thiết kế Canva
-          </label>
-          <input
-            disabled={!canEdit}
-            type="url"
-            value={form.canvaUrl}
-            onChange={(e) => setForm({ ...form, canvaUrl: e.target.value })}
-            placeholder="https://www.canva.com/..."
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
-          />
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Ngày tiếp nhận quản lý
+            </label>
+            <input
+              disabled={!canEdit}
+              type="date"
+              value={form.managedSince}
+              onChange={(e) => setForm({ ...form, managedSince: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
+            />
+          </div>
         </div>
       </div>
 
+      {/* Account Credentials Card (Encrypted AES-256-GCM, Admin & assigned Manager only) */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-amber-600" />
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+              Thông tin tài khoản kênh (Mã hóa AES-256)
+            </h3>
+          </div>
+          <span className="text-[11px] text-slate-500">
+            Chỉ Admin & Quản lý phụ trách kênh thấy
+          </span>
+        </div>
+
+        {!canViewCredentials ? (
+          <div className="rounded-lg bg-slate-50 border border-slate-200 p-3.5 flex items-center gap-2 text-xs text-slate-500">
+            <Lock className="h-4 w-4 shrink-0" />
+            <span>
+              Tài khoản hiện tại không có quyền xem thông tin đăng nhập (Email, Mật khẩu, 2FA) của kênh này.
+            </span>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Email */}
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Email đăng nhập
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  disabled={!canEdit}
+                  type="email"
+                  value={form.accountEmail}
+                  onChange={(e) =>
+                    setForm({ ...form, accountEmail: e.target.value })
+                  }
+                  placeholder="channel@gmail.com"
+                  className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono disabled:bg-slate-100"
+                />
+                <button
+                  type="button"
+                  disabled={!form.accountEmail}
+                  onClick={() => handleCopy("email", form.accountEmail)}
+                  title="Copy Email"
+                  className="px-2.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  {copiedField === "email" ? (
+                    <Check className="h-4 w-4 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Password */}
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Mật khẩu
+              </label>
+              <div className="flex gap-1.5">
+                <div className="relative flex-1">
+                  <input
+                    disabled={!canEdit}
+                    type={showPassword ? "text" : "password"}
+                    value={form.accountPassword}
+                    onChange={(e) =>
+                      setForm({ ...form, accountPassword: e.target.value })
+                    }
+                    placeholder="••••••••"
+                    className="w-full rounded-lg border border-slate-300 pl-3 pr-9 py-2 text-sm font-mono disabled:bg-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    title={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  disabled={!form.accountPassword}
+                  onClick={() => handleCopy("password", form.accountPassword)}
+                  title="Copy Mật khẩu"
+                  className="px-2.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  {copiedField === "password" ? (
+                    <Check className="h-4 w-4 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Recovery Email */}
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Email khôi phục
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  disabled={!canEdit}
+                  type="email"
+                  value={form.recoveryEmail}
+                  onChange={(e) =>
+                    setForm({ ...form, recoveryEmail: e.target.value })
+                  }
+                  placeholder="recovery@gmail.com"
+                  className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono disabled:bg-slate-100"
+                />
+                <button
+                  type="button"
+                  disabled={!form.recoveryEmail}
+                  onClick={() => handleCopy("recovery", form.recoveryEmail)}
+                  title="Copy Email khôi phục"
+                  className="px-2.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  {copiedField === "recovery" ? (
+                    <Check className="h-4 w-4 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* 2FA Secret / Live TOTP */}
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                2FA (Secret Key Base32 hoặc mã dự phòng)
+              </label>
+              <div className="flex gap-1.5">
+                <div className="relative flex-1">
+                  <input
+                    disabled={!canEdit}
+                    type={showTwoFactor ? "text" : "password"}
+                    value={form.twoFactorSecret}
+                    onChange={(e) =>
+                      setForm({ ...form, twoFactorSecret: e.target.value })
+                    }
+                    placeholder="VD: JBSWY3DPEHPK3PXP..."
+                    className="w-full rounded-lg border border-slate-300 pl-3 pr-9 py-2 text-sm font-mono disabled:bg-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowTwoFactor((v) => !v)}
+                    title={showTwoFactor ? "Ẩn chuỗi 2FA" : "Hiện chuỗi 2FA"}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  >
+                    {showTwoFactor ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  disabled={!form.twoFactorSecret}
+                  onClick={() => handleCopy("2fa", form.twoFactorSecret)}
+                  title="Copy chuỗi 2FA"
+                  className="px-2.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  {copiedField === "2fa" ? (
+                    <Check className="h-4 w-4 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+              <LiveTotpBox secret={form.twoFactorSecret} />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ADS Toggle */}
       <div className="flex items-center justify-between rounded-xl border border-slate-200 p-3.5 bg-white">
         <div>
           <p className="text-sm font-medium text-slate-900">Đang chạy ADS</p>
@@ -350,6 +556,7 @@ export function InfoTab({
         />
       </div>
 
+      {/* Notes */}
       <div>
         <label className="block text-xs font-medium text-slate-600 mb-1">
           Ghi chú chiến lược, lịch sử quản lý & kiếm tiền
@@ -359,7 +566,7 @@ export function InfoTab({
           rows={3}
           value={form.notes}
           onChange={(e) => setForm({ ...form, notes: e.target.value })}
-          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
+          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
         />
       </div>
 
@@ -377,718 +584,6 @@ export function InfoTab({
         </div>
       )}
     </form>
-  );
-}
-
-/* -------------------- TAB CÔNG VIỆC -------------------- */
-interface TaskRow {
-  id: string;
-  title: string;
-  description: string | null;
-  assigneeName: string | null;
-  dueDate: string | null;
-  status: "todo" | "in_progress" | "done";
-}
-
-export function TasksTab({
-  channelId,
-  users,
-  canEdit,
-}: {
-  channelId: string;
-  users: { id: string; fullName: string }[];
-  canEdit: boolean;
-}) {
-  const [tasks, setTasks] = useState<TaskRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [reloadTick, setReloadTick] = useState(0);
-  const [title, setTitle] = useState("");
-  const [assigneeId, setAssigneeId] = useState("");
-  const [dueDate, setDueDate] = useState("");
-
-  const load = useCallback(() => {
-    setLoading(true);
-    setReloadTick((t) => t + 1);
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/channels/${channelId}/tasks`);
-        const j = await res.json();
-        if (!cancelled) setTasks(j.tasks ?? []);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [channelId, reloadTick]);
-
-  const handleAdd = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) return;
-    await fetch(`/api/channels/${channelId}/tasks`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title,
-        assigneeId: assigneeId || null,
-        dueDate: dueDate || null,
-      }),
-    });
-    setTitle("");
-    setDueDate("");
-    load();
-  };
-
-  const handleStatusChange = async (taskId: string, status: string) => {
-    await fetch(`/api/channels/${channelId}/tasks`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ taskId, status }),
-    });
-    load();
-  };
-
-  const handleDelete = async (taskId: string) => {
-    await fetch(`/api/channels/${channelId}/tasks?taskId=${taskId}`, {
-      method: "DELETE",
-    });
-    load();
-  };
-
-  if (loading) {
-    return (
-      <div className="py-12 flex justify-center text-slate-500">
-        <Loader2 className="h-5 w-5 animate-spin" />
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      {canEdit && (
-        <form
-          onSubmit={handleAdd}
-          className="flex flex-wrap gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200"
-        >
-          <input
-            type="text"
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Nhập công việc mới cho kênh..."
-            className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
-          />
-          <select
-            value={assigneeId}
-            onChange={(e) => setAssigneeId(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-          >
-            <option value="">Người làm</option>
-            {users.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.fullName}
-              </option>
-            ))}
-          </select>
-          <input
-            type="date"
-            value={dueDate}
-            onChange={(e) => setDueDate(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-          />
-          <button
-            type="submit"
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Thêm việc
-          </button>
-        </form>
-      )}
-
-      <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
-        {tasks.length === 0 ? (
-          <p className="p-6 text-center text-xs text-slate-500">
-            Chưa có công việc nào.
-          </p>
-        ) : (
-          tasks.map((t) => (
-            <div
-              key={t.id}
-              className="p-3.5 flex flex-wrap items-center justify-between gap-3"
-            >
-              <div className="flex items-start gap-2.5 min-w-0">
-                <button
-                  disabled={!canEdit}
-                  onClick={() =>
-                    handleStatusChange(t.id, t.status === "done" ? "todo" : "done")
-                  }
-                  className="mt-0.5 text-slate-400 hover:text-emerald-600"
-                >
-                  {t.status === "done" ? (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  ) : (
-                    <Circle className="h-4 w-4" />
-                  )}
-                </button>
-                <div className="min-w-0">
-                  <p
-                    className={`text-sm font-medium ${
-                      t.status === "done"
-                        ? "line-through text-slate-400"
-                        : "text-slate-900"
-                    }`}
-                  >
-                    {t.title}
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    {t.assigneeName ?? "Chưa gán"} • Hạn:{" "}
-                    {t.dueDate ? formatFullDate(t.dueDate) : "Không"}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <select
-                  disabled={!canEdit}
-                  value={t.status}
-                  onChange={(e) => handleStatusChange(t.id, e.target.value)}
-                  className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs"
-                >
-                  {TASK_STATUSES.map((s) => (
-                    <option key={s.value} value={s.value}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
-                {canEdit && (
-                  <button
-                    onClick={() => handleDelete(t.id)}
-                    className="p-1 text-slate-400 hover:text-rose-600"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-          ))
-        )}
-      </div>
-    </div>
-  );
-}
-
-/* -------------------- TAB TÀI NGUYÊN & THƯ MỤC -------------------- */
-interface ResourceRow {
-  id: string;
-  title: string;
-  category: string;
-  url: string;
-  note: string | null;
-}
-
-export function ResourcesTab({
-  channelId,
-  canEdit,
-}: {
-  channelId: string;
-  canEdit: boolean;
-}) {
-  const [items, setItems] = useState<ResourceRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [reloadTick, setReloadTick] = useState(0);
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState("drive");
-  const [url, setUrl] = useState("");
-  const [note, setNote] = useState("");
-
-  const load = useCallback(() => {
-    setLoading(true);
-    setReloadTick((t) => t + 1);
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/channels/${channelId}/resources`);
-        const j = await res.json();
-        if (!cancelled) setItems(j.resources ?? []);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [channelId, reloadTick]);
-
-  const handleAdd = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await fetch(`/api/channels/${channelId}/resources`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, category, url, note: note || null }),
-    });
-    setTitle("");
-    setUrl("");
-    setNote("");
-    load();
-  };
-
-  const handleDelete = async (resourceId: string) => {
-    await fetch(`/api/channels/${channelId}/resources?resourceId=${resourceId}`, {
-      method: "DELETE",
-    });
-    load();
-  };
-
-  if (loading) {
-    return (
-      <div className="py-12 flex justify-center text-slate-500">
-        <Loader2 className="h-5 w-5 animate-spin" />
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      {canEdit && (
-        <form
-          onSubmit={handleAdd}
-          className="grid grid-cols-1 sm:grid-cols-4 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200"
-        >
-          <input
-            type="text"
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Tên tài nguyên / thư mục"
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
-          />
-          <select
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-          >
-            {RESOURCE_CATEGORIES.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-          <input
-            type="url"
-            required
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://..."
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
-          />
-          <button
-            type="submit"
-            className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Thêm link
-          </button>
-        </form>
-      )}
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {items.length === 0 ? (
-          <p className="col-span-full p-6 text-center text-xs text-slate-500 rounded-xl border border-slate-200 bg-white">
-            Chưa có tài nguyên hoặc thư mục nào.
-          </p>
-        ) : (
-          items.map((r) => (
-            <div
-              key={r.id}
-              className="rounded-xl border border-slate-200 bg-white p-3.5 flex items-start justify-between gap-2"
-            >
-              <div className="flex items-start gap-2.5 min-w-0">
-                <div className="h-8 w-8 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
-                  <FolderOpen className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <a
-                      href={r.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-sm font-medium text-blue-600 hover:underline truncate inline-flex items-center gap-1"
-                    >
-                      <span>{r.title}</span>
-                      <ExternalLink className="h-3 w-3 shrink-0" />
-                    </a>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 uppercase">
-                      {r.category}
-                    </span>
-                  </div>
-                  {r.note && (
-                    <p className="text-xs text-slate-500 mt-0.5">{r.note}</p>
-                  )}
-                </div>
-              </div>
-              {canEdit && (
-                <button
-                  onClick={() => handleDelete(r.id)}
-                  className="p-1 text-slate-400 hover:text-rose-600"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-          ))
-        )}
-      </div>
-    </div>
-  );
-}
-
-/* -------------------- TAB LIVE SETUP -------------------- */
-export function LiveSetupTab({
-  channelId,
-  canEdit,
-}: {
-  channelId: string;
-  canEdit: boolean;
-}) {
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [allowKey, setAllowKey] = useState(false);
-  const [streamUrl, setStreamUrl] = useState("");
-  const [streamKey, setStreamKey] = useState("");
-  const [streamKeyMasked, setStreamKeyMasked] = useState("");
-  const [preset, setPreset] = useState("1080p60");
-  const [notes, setNotes] = useState("");
-  const [checklist, setChecklist] = useState<
-    { id: string; label: string; checked: boolean }[]
-  >([]);
-  const [newCheck, setNewCheck] = useState("");
-  const [msg, setMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/channels/${channelId}/live-setup`);
-        const j = await res.json();
-        if (!cancelled) {
-          setAllowKey(Boolean(j.allowStreamKey));
-          const s = j.setup ?? {};
-          setStreamUrl(s.streamUrl ?? "");
-          setStreamKey(s.streamKey ?? "");
-          setStreamKeyMasked(s.streamKeyMasked ?? "");
-          setPreset(s.resolutionPreset ?? "1080p60");
-          setChecklist(s.checklist ?? []);
-          setNotes(s.notes ?? "");
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [channelId]);
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    setMsg(null);
-    await fetch(`/api/channels/${channelId}/live-setup`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        streamUrl,
-        streamKey: streamKey || undefined,
-        resolutionPreset: preset,
-        checklist,
-        notes,
-      }),
-    });
-    setSaving(false);
-    setMsg("Đã lưu cấu hình Live Setup");
-  };
-
-  if (loading) {
-    return (
-      <div className="py-12 flex justify-center text-slate-500">
-        <Loader2 className="h-5 w-5 animate-spin" />
-      </div>
-    );
-  }
-
-  return (
-    <form onSubmit={handleSave} className="space-y-4">
-      <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-          <Radio className="h-4 w-4 text-rose-500" />
-          <span>Thông số luồng Livestream</span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Stream Server URL
-            </label>
-            <input
-              disabled={!canEdit}
-              type="text"
-              value={streamUrl}
-              onChange={(e) => setStreamUrl(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Stream Key (Mã hóa AES-256)
-            </label>
-            {allowKey ? (
-              <input
-                disabled={!canEdit}
-                type="password"
-                value={streamKey}
-                onChange={(e) => setStreamKey(e.target.value)}
-                placeholder={streamKeyMasked || "Nhập stream key mới..."}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
-              />
-            ) : (
-              <input
-                disabled
-                type="text"
-                value="•••••••• (Ẩn với Viewer)"
-                className="w-full rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-sm font-mono text-slate-400"
-              />
-            )}
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Preset cấu hình
-            </label>
-            <select
-              disabled={!canEdit}
-              value={preset}
-              onChange={(e) => setPreset(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-            >
-              <option value="1080p60">1080p 60fps (6000 Kbps)</option>
-              <option value="1080p30">1080p 30fps (4500 Kbps)</option>
-              <option value="720p30">720p 30fps (2500 Kbps)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Ghi chú kỹ thuật OBS / VPS
-            </label>
-            <input
-              disabled={!canEdit}
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
-        </div>
-      </div>
-
-      <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
-        <p className="text-xs font-semibold text-slate-700">
-          Checklist trước khi lên sóng
-        </p>
-        {checklist.map((item) => (
-          <label key={item.id} className="flex items-center gap-2 text-sm">
-            <input
-              disabled={!canEdit}
-              type="checkbox"
-              checked={item.checked}
-              onChange={(e) =>
-                setChecklist(
-                  checklist.map((c) =>
-                    c.id === item.id ? { ...c, checked: e.target.checked } : c
-                  )
-                )
-              }
-              className="h-4 w-4 accent-slate-900"
-            />
-            <span className={item.checked ? "line-through text-slate-400" : ""}>
-              {item.label}
-            </span>
-          </label>
-        ))}
-
-        {canEdit && (
-          <div className="flex gap-2 pt-1">
-            <input
-              type="text"
-              value={newCheck}
-              onChange={(e) => setNewCheck(e.target.value)}
-              placeholder="Thêm mục checklist..."
-              className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                if (!newCheck.trim()) return;
-                setChecklist([
-                  ...checklist,
-                  { id: String(Date.now()), label: newCheck.trim(), checked: false },
-                ]);
-                setNewCheck("");
-              }}
-              className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium hover:bg-slate-50"
-            >
-              + Thêm
-            </button>
-          </div>
-        )}
-      </div>
-
-      {canEdit && (
-        <div className="flex items-center justify-between">
-          <span className="text-xs text-emerald-700 font-medium">{msg}</span>
-          <button
-            type="submit"
-            disabled={saving}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
-          >
-            <Save className="h-4 w-4" />
-            <span>{saving ? "Đang lưu..." : "Lưu Live Setup"}</span>
-          </button>
-        </div>
-      )}
-    </form>
-  );
-}
-
-/* -------------------- TAB THẢO LUẬN -------------------- */
-interface CommentRow {
-  id: string;
-  authorName: string | null;
-  authorRole: string | null;
-  content: string;
-  createdAt: string;
-}
-
-export function CommentsTab({
-  channelId,
-  canComment,
-}: {
-  channelId: string;
-  canComment: boolean;
-}) {
-  const [comments, setComments] = useState<CommentRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [reloadTick, setReloadTick] = useState(0);
-  const [content, setContent] = useState("");
-  const [posting, setPosting] = useState(false);
-
-  const load = useCallback(() => {
-    setLoading(true);
-    setReloadTick((t) => t + 1);
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/channels/${channelId}/comments`);
-        const j = await res.json();
-        if (!cancelled) setComments(j.comments ?? []);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [channelId, reloadTick]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!content.trim()) return;
-    setPosting(true);
-    try {
-      await fetch(`/api/channels/${channelId}/comments`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content }),
-      });
-      setContent("");
-      load();
-    } finally {
-      setPosting(false);
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="py-12 flex justify-center text-slate-500">
-        <Loader2 className="h-5 w-5 animate-spin" />
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      {canComment && (
-        <form onSubmit={handleSubmit} className="flex gap-2">
-          <input
-            type="text"
-            required
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
-            placeholder="Nhập bình luận hoặc trao đổi nội bộ về kênh..."
-            className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-          />
-          <button
-            type="submit"
-            disabled={posting}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 disabled:opacity-50"
-          >
-            <Send className="h-4 w-4" />
-            <span>Gửi</span>
-          </button>
-        </form>
-      )}
-
-      <div className="space-y-2.5">
-        {comments.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
-            <MessageSquare className="h-5 w-5 mx-auto mb-1 text-slate-400" />
-            Chưa có thảo luận nào cho kênh này.
-          </div>
-        ) : (
-          comments.map((c) => (
-            <div
-              key={c.id}
-              className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-1"
-            >
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-900">
-                  {c.authorName ?? "Nhân sự"}
-                </span>
-                <span className="text-slate-400">
-                  {new Date(c.createdAt).toLocaleString("vi-VN")}
-                </span>
-              </div>
-              <p className="text-sm text-slate-700 whitespace-pre-wrap">
-                {c.content}
-              </p>
-            </div>
-          ))
-        )}
-      </div>
-    </div>
   );
 }
 

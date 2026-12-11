@@ -13,7 +13,6 @@ export interface DemoChannel {
   status: string;
   monetizationStatus: string;
   creationStatus: string;
-  ownershipType: string;
   marketId: string | null;
   marketName: string | null;
   marketColor: string | null;
@@ -21,14 +20,14 @@ export interface DemoChannel {
   managerId: string | null;
   managerName: string | null;
   managerOnline: boolean;
-  managerRole: string | null;
   managerAssignedAt: string | null;
-  partnerName: string | null;
   managedSince: string | null;
-  driveUrl: string | null;
-  canvaUrl: string | null;
   notes: string | null;
   isRunningAds: boolean;
+  accountEmail: string | null;
+  accountPassword: string | null;
+  recoveryEmail: string | null;
+  twoFactorSecret: string | null;
   views28d: number;
   latestDayViews: number;
   latestDayDate: string | null;
@@ -110,22 +109,21 @@ export const DEMO_CHANNELS: DemoChannel[] = [
     status: "Đang Làm",
     monetizationStatus: "Bật Kiếm Tiền",
     creationStatus: "Đã tạo kênh",
-    ownershipType: "Nội bộ",
     marketId: "m-1",
     marketName: "Nhạc Chill / Lofi",
     marketColor: "#6366f1",
-    cmsNetwork: "Beo MCN",
+    cmsNetwork: "GA Hoa Thanh 01",
     managerId: "00000000-0000-0000-0000-000000000002",
     managerName: "Trần Thị Bình",
     managerOnline: true,
-    managerRole: "Channel Leader",
     managerAssignedAt: "2025-04-10",
-    partnerName: "Nội bộ Team A",
     managedSince: "2025-04-01",
-    driveUrl: "https://drive.google.com",
-    canvaUrl: "https://canva.com",
     notes: "Tập trung đẩy Shorts kết hợp Live 24/7.",
     isRunningAds: true,
+    accountEmail: "hoathanh.lofi01@gmail.com",
+    accountPassword: "DemoPassword@2026",
+    recoveryEmail: "backup.hoathanh@gmail.com",
+    twoFactorSecret: "JBSWY3DPEHPK3PXP",
     views28d: 1842000,
     latestDayViews: 71400,
     latestDayDate: fmt(2),
@@ -147,22 +145,21 @@ export const DEMO_CHANNELS: DemoChannel[] = [
     status: "Đang Làm",
     monetizationStatus: "Bật Kiếm Tiền",
     creationStatus: "Đã tạo kênh",
-    ownershipType: "Đối tác",
     marketId: "m-2",
     marketName: "Phim & Tóm Tắt",
     marketColor: "#ec4899",
-    cmsNetwork: null,
+    cmsNetwork: "GA Hoa Thanh 02",
     managerId: "00000000-0000-0000-0000-000000000002",
     managerName: "Trần Thị Bình",
     managerOnline: true,
-    managerRole: "Editor",
     managerAssignedAt: "2025-08-15",
-    partnerName: "Studio Minh Khôi",
     managedSince: "2025-08-01",
-    driveUrl: "https://drive.google.com",
-    canvaUrl: null,
     notes: "Cảnh báo token sắp hết hạn 7 ngày.",
     isRunningAds: false,
+    accountEmail: "reviewphim.channel@gmail.com",
+    accountPassword: "FilmChannel#99",
+    recoveryEmail: "recovery.film@gmail.com",
+    twoFactorSecret: "NB2W45DFOIZA45DF",
     views28d: 965000,
     latestDayViews: 38200,
     latestDayDate: fmt(2),
@@ -184,7 +181,6 @@ export const DEMO_CHANNELS: DemoChannel[] = [
     status: "Đang theo dõi",
     monetizationStatus: "Đang Xét Duyệt",
     creationStatus: "Đã tạo kênh",
-    ownershipType: "Nội bộ",
     marketId: "m-3",
     marketName: "Tin Tức & Tài Chính",
     marketColor: "#10b981",
@@ -192,14 +188,14 @@ export const DEMO_CHANNELS: DemoChannel[] = [
     managerId: "00000000-0000-0000-0000-000000000004",
     managerName: "Phạm Hoàng Phúc",
     managerOnline: false,
-    managerRole: "Content Lead",
     managerAssignedAt: "2026-01-12",
-    partnerName: null,
     managedSince: "2026-01-10",
-    driveUrl: null,
-    canvaUrl: "https://canva.com",
     notes: "Chưa kết nối Google OAuth, đang theo dõi qua link.",
     isRunningAds: false,
+    accountEmail: "taichinh360.yt@gmail.com",
+    accountPassword: null,
+    recoveryEmail: null,
+    twoFactorSecret: null,
     views28d: 184000,
     latestDayViews: 8400,
     latestDayDate: fmt(1),
@@ -221,7 +217,6 @@ export const DEMO_CHANNELS: DemoChannel[] = [
     status: "Chưa Làm",
     monetizationStatus: "Chưa Đủ Điều Kiện",
     creationStatus: "Đã tạo kênh",
-    ownershipType: "Nội bộ",
     marketId: "m-4",
     marketName: "Kids & Hoạt Hình",
     marketColor: "#f59e0b",
@@ -229,14 +224,14 @@ export const DEMO_CHANNELS: DemoChannel[] = [
     managerId: null,
     managerName: null,
     managerOnline: false,
-    managerRole: null,
     managerAssignedAt: null,
-    partnerName: null,
     managedSince: null,
-    driveUrl: null,
-    canvaUrl: null,
     notes: "Kênh mới tạo trong kho chờ làm.",
     isRunningAds: false,
+    accountEmail: null,
+    accountPassword: null,
+    recoveryEmail: null,
+    twoFactorSecret: null,
     views28d: 42000,
     latestDayViews: 1900,
     latestDayDate: fmt(1),

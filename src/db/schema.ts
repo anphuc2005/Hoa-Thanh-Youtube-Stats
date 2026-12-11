@@ -52,19 +52,20 @@ export const channels = pgTable(
     status: text("status").notNull().default("Chưa Làm"),
     monetizationStatus: text("monetization_status").notNull().default("Chưa gán"),
     creationStatus: text("creation_status").notNull().default("Đã tạo kênh"),
-    ownershipType: text("ownership_type").notNull().default("Chưa gán"),
 
     marketId: uuid("market_id").references(() => markets.id, { onDelete: "set null" }),
-    cmsNetwork: text("cms_network"),
+    cmsNetwork: text("cms_network"), // Displayed as "GA - CMS"
     managerId: uuid("manager_id").references(() => users.id, { onDelete: "set null" }),
-    managerRole: text("manager_role"),
     managerAssignedAt: date("manager_assigned_at"),
-    partnerName: text("partner_name"),
     managedSince: date("managed_since"),
-    driveUrl: text("drive_url"),
-    canvaUrl: text("canva_url"),
     notes: text("notes"),
     isRunningAds: boolean("is_running_ads").notNull().default(false),
+
+    // Channel account credentials (password & 2FA encrypted with AES-256-GCM)
+    accountEmail: text("account_email"),
+    encryptedAccountPassword: text("encrypted_account_password"),
+    recoveryEmail: text("recovery_email"),
+    encryptedTwoFactorSecret: text("encrypted_two_factor_secret"),
 
     // Denormalized rollup for fast list queries across 4,000+ channels
     views28d: bigint("views_28d", { mode: "number" }).notNull().default(0),
@@ -149,64 +150,6 @@ export const channelVideos = pgTable(
     index("channel_video_published_idx").on(table.channelId, table.publishedAt),
   ]
 );
-
-export const channelTasks = pgTable("channel_tasks", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  channelId: uuid("channel_id")
-    .notNull()
-    .references(() => channels.id, { onDelete: "cascade" }),
-  title: text("title").notNull(),
-  description: text("description"),
-  assigneeId: uuid("assignee_id").references(() => users.id, { onDelete: "set null" }),
-  dueDate: date("due_date"),
-  status: text("status").notNull().default("todo"), // 'todo' | 'in_progress' | 'done'
-  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
-
-export const channelResources = pgTable("channel_resources", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  channelId: uuid("channel_id")
-    .notNull()
-    .references(() => channels.id, { onDelete: "cascade" }),
-  title: text("title").notNull(),
-  category: text("category").notNull().default("drive"), // 'drive' | 'canva' | 'sheet' | 'doc' | 'folder' | 'other'
-  url: text("url").notNull(),
-  note: text("note"),
-  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
-
-export const channelComments = pgTable("channel_comments", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  channelId: uuid("channel_id")
-    .notNull()
-    .references(() => channels.id, { onDelete: "cascade" }),
-  authorId: uuid("author_id").references(() => users.id, { onDelete: "set null" }),
-  content: text("content").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
-
-export interface LiveChecklistItem {
-  id: string;
-  label: string;
-  checked: boolean;
-}
-
-export const channelLiveSetups = pgTable("channel_live_setups", {
-  channelId: uuid("channel_id")
-    .primaryKey()
-    .references(() => channels.id, { onDelete: "cascade" }),
-  streamUrl: text("stream_url"),
-  encryptedStreamKey: text("encrypted_stream_key"),
-  resolutionPreset: text("resolution_preset").default("1080p60"),
-  checklist: jsonb("checklist").$type<LiveChecklistItem[]>().notNull().default([]),
-  notes: text("notes"),
-  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
 
 export const channelAuditLogs = pgTable(
   "channel_audit_logs",

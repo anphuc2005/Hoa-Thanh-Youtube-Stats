@@ -24,7 +24,6 @@ import {
   GROUP_BY_OPTIONS,
   MONETIZATION_BADGE_MAP,
   MONETIZATION_STATUSES,
-  OWNERSHIP_TYPES,
   STATUS_BADGE_MAP,
 } from "@/lib/constants";
 import { formatCompactVi, formatShortDate } from "@/lib/utils";
@@ -67,7 +66,6 @@ export function ChannelsWorkspace({
   );
   const [selectedMonetizations, setSelectedMonetizations] = useState<string[]>([]);
   const [selectedCreations, setSelectedCreations] = useState<string[]>([]);
-  const [selectedOwnerships, setSelectedOwnerships] = useState<string[]>([]);
   const [selectedMarketId, setSelectedMarketId] = useState<string>(initialMarketId);
   const [groupBy, setGroupBy] = useState<string>("none");
   const [sortBy, setSortBy] = useState<string>("24h");
@@ -100,7 +98,6 @@ export function ChannelsWorkspace({
     if (selectedMonetizations.length)
       p.set("monetization", selectedMonetizations.join(","));
     if (selectedCreations.length) p.set("creation", selectedCreations.join(","));
-    if (selectedOwnerships.length) p.set("ownership", selectedOwnerships.join(","));
     if (selectedMarketId) p.set("marketId", selectedMarketId);
     if (pendingMode) p.set("pendingOnly", "true");
     p.set("sortBy", sortBy);
@@ -113,7 +110,6 @@ export function ChannelsWorkspace({
     selectedStatuses,
     selectedMonetizations,
     selectedCreations,
-    selectedOwnerships,
     selectedMarketId,
     pendingMode,
     sortBy,
@@ -180,7 +176,6 @@ export function ChannelsWorkspace({
     setSelectedStatuses([]);
     setSelectedMonetizations([]);
     setSelectedCreations([]);
-    setSelectedOwnerships([]);
     setSelectedMarketId("");
     setPage(1);
   };
@@ -189,7 +184,6 @@ export function ChannelsWorkspace({
     selectedStatuses.length +
     selectedMonetizations.length +
     selectedCreations.length +
-    selectedOwnerships.length +
     (selectedMarketId ? 1 : 0);
 
   const groupedItems = useMemo(() => {
@@ -221,9 +215,6 @@ export function ChannelsWorkspace({
       } else if (groupBy === "creation") {
         key = item.creationStatus;
         label = item.creationStatus;
-      } else if (groupBy === "ownership") {
-        key = item.ownershipType;
-        label = item.ownershipType;
       }
 
       const existing = map.get(key) ?? { key, label, online, items: [] };
@@ -466,36 +457,6 @@ export function ChannelsWorkspace({
                           }`}
                         >
                           <span>{c}</span>
-                          <span className="tabular-nums opacity-80">{count}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                      Quyền sở hữu
-                    </p>
-                    {OWNERSHIP_TYPES.map((o) => {
-                      const active = selectedOwnerships.includes(o);
-                      const count = data?.facets.ownership[o] ?? 0;
-                      return (
-                        <button
-                          key={o}
-                          onClick={() =>
-                            toggleFilterOption(
-                              selectedOwnerships,
-                              setSelectedOwnerships,
-                              o
-                            )
-                          }
-                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs border transition-colors ${
-                            active
-                              ? "bg-slate-900 text-white border-slate-900"
-                              : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                          }`}
-                        >
-                          <span>{o}</span>
                           <span className="tabular-nums opacity-80">{count}</span>
                         </button>
                       );

@@ -9,9 +9,25 @@ import {
   markets,
   users,
 } from "@/db/schema";
-import { canEditChannel, canViewChannel, getCurrentUser } from "@/lib/auth";
+import {
+  canEditChannel,
+  canManageGoogleOAuth,
+  canViewChannel,
+  canViewChannelCredentials,
+  getCurrentUser,
+} from "@/lib/auth";
+import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { normalizeVietnamese } from "@/lib/utils";
 import { DEMO_CHANNELS, DEMO_MARKETS, DEMO_USERS_LIST } from "@/services/demo-data";
+
+function safeDecrypt(payload: string | null | undefined): string | null {
+  if (!payload) return null;
+  try {
+    return decryptSecret(payload);
+  } catch {
+    return null;
+  }
+}
 
 export async function GET(
   _req: Request,
@@ -28,17 +44,24 @@ export async function GET(
     if (!canViewChannel(user, { managerId: ch.managerId, status: ch.status })) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+    const allowCreds = canViewChannelCredentials(user, { managerId: ch.managerId });
     return NextResponse.json({
-      channel: ch,
+      channel: {
+        ...ch,
+        accountEmail: allowCreds ? ch.accountEmail : null,
+        accountPassword: allowCreds ? ch.accountPassword : null,
+        recoveryEmail: allowCreds ? ch.recoveryEmail : null,
+        twoFactorSecret: allowCreds ? ch.twoFactorSecret : null,
+      },
       markets: DEMO_MARKETS,
       users: DEMO_USERS_LIST,
       canEdit: canEditChannel(user, { managerId: ch.managerId }),
+      canViewCredentials: allowCreds,
+      canManageOAuth: canManageGoogleOAuth(user),
     });
   }
 
   const db = getDb();
-  // Lookups (markets/users) are public reference data; fetch them together
-  // with the channel so the panel loads in a single round trip.
   const [[row], marketList, userList] = await Promise.all([
     db
       .select({
@@ -78,9 +101,24 @@ export async function GET(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  const allowCreds = canViewChannelCredentials(user, {
+    managerId: row.channel.managerId,
+  });
+
+  // Never send raw encrypted ciphertexts to the browser
+  const {
+    encryptedAccountPassword,
+    encryptedTwoFactorSecret,
+    ...safeChannel
+  } = row.channel;
+
   return NextResponse.json({
     channel: {
-      ...row.channel,
+      ...safeChannel,
+      accountEmail: allowCreds ? row.channel.accountEmail : null,
+      accountPassword: allowCreds ? safeDecrypt(encryptedAccountPassword) : null,
+      recoveryEmail: allowCreds ? row.channel.recoveryEmail : null,
+      twoFactorSecret: allowCreds ? safeDecrypt(encryptedTwoFactorSecret) : null,
       marketName: row.marketName ?? null,
       marketColor: row.marketColor ?? null,
       managerName: row.managerName ?? null,
@@ -93,6 +131,8 @@ export async function GET(
     markets: marketList,
     users: userList,
     canEdit: canEditChannel(user, { managerId: row.channel.managerId }),
+    canViewCredentials: allowCreds,
+    canManageOAuth: canManageGoogleOAuth(user),
   });
 }
 
@@ -100,18 +140,17 @@ const UpdateChannelSchema = z.object({
   status: z.string().optional(),
   monetizationStatus: z.string().optional(),
   creationStatus: z.string().optional(),
-  ownershipType: z.string().optional(),
   marketId: z.string().uuid().nullable().optional(),
   cmsNetwork: z.string().nullable().optional(),
   managerId: z.string().uuid().nullable().optional(),
-  managerRole: z.string().nullable().optional(),
   managerAssignedAt: z.string().nullable().optional(),
-  partnerName: z.string().nullable().optional(),
   managedSince: z.string().nullable().optional(),
-  driveUrl: z.string().nullable().optional(),
-  canvaUrl: z.string().nullable().optional(),
   notes: z.string().nullable().optional(),
   isRunningAds: z.boolean().optional(),
+  accountEmail: z.string().nullable().optional(),
+  accountPassword: z.string().nullable().optional(),
+  recoveryEmail: z.string().nullable().optional(),
+  twoFactorSecret: z.string().nullable().optional(),
 });
 
 export async function PATCH(
@@ -142,20 +181,80 @@ export async function PATCH(
     return NextResponse.json({ error: "Không có quyền chỉnh sửa kênh này" }, { status: 403 });
   }
 
-  const updates = parsed.data;
+  const allowCreds = canViewChannelCredentials(user, {
+    managerId: existing.managerId,
+  });
+
+  const {
+    accountPassword,
+    twoFactorSecret,
+    accountEmail,
+    recoveryEmail,
+    ...regularUpdates
+  } = parsed.data;
+
   const changes: Record<string, { from: unknown; to: unknown }> = {};
 
-  for (const [key, val] of Object.entries(updates)) {
+  for (const [key, val] of Object.entries(regularUpdates)) {
     const prev = (existing as Record<string, unknown>)[key];
     if (val !== undefined && prev !== val) {
       changes[key] = { from: prev, to: val };
     }
   }
 
+  const dbSet: Record<string, unknown> = {
+    ...regularUpdates,
+    updatedAt: new Date(),
+  };
+
+  if (allowCreds) {
+    if (accountEmail !== undefined) {
+      const nextEmail = accountEmail?.trim() || null;
+      if (nextEmail !== existing.accountEmail) {
+        changes.accountEmail = { from: existing.accountEmail, to: nextEmail };
+      }
+      dbSet.accountEmail = nextEmail;
+    }
+
+    if (recoveryEmail !== undefined) {
+      const nextRecovery = recoveryEmail?.trim() || null;
+      if (nextRecovery !== existing.recoveryEmail) {
+        changes.recoveryEmail = { from: existing.recoveryEmail, to: nextRecovery };
+      }
+      dbSet.recoveryEmail = nextRecovery;
+    }
+
+    if (accountPassword !== undefined) {
+      const prevPlain = safeDecrypt(existing.encryptedAccountPassword);
+      const nextPlain = accountPassword?.trim() || null;
+      if (nextPlain !== prevPlain) {
+        dbSet.encryptedAccountPassword = nextPlain ? encryptSecret(nextPlain) : null;
+        // Never write plain-text password into audit logs
+        changes.accountPassword = {
+          from: prevPlain ? "••••••" : null,
+          to: nextPlain ? "Đã cập nhật" : null,
+        };
+      }
+    }
+
+    if (twoFactorSecret !== undefined) {
+      const prevPlain = safeDecrypt(existing.encryptedTwoFactorSecret);
+      const nextPlain = twoFactorSecret?.trim() || null;
+      if (nextPlain !== prevPlain) {
+        dbSet.encryptedTwoFactorSecret = nextPlain ? encryptSecret(nextPlain) : null;
+        // Never write plain-text 2FA secret into audit logs
+        changes.twoFactorSecret = {
+          from: prevPlain ? "••••••" : null,
+          to: nextPlain ? "Đã cập nhật" : null,
+        };
+      }
+    }
+  }
+
   const nextMarketId =
-    updates.marketId !== undefined ? updates.marketId : existing.marketId;
+    regularUpdates.marketId !== undefined ? regularUpdates.marketId : existing.marketId;
   const nextManagerId =
-    updates.managerId !== undefined ? updates.managerId : existing.managerId;
+    regularUpdates.managerId !== undefined ? regularUpdates.managerId : existing.managerId;
 
   let marketName = "";
   if (nextMarketId) {
@@ -177,17 +276,13 @@ export async function PATCH(
     managerName = u?.fullName ?? "";
   }
 
-  const searchText = normalizeVietnamese(
+  dbSet.searchText = normalizeVietnamese(
     `${existing.title} ${existing.youtubeChannelId} ${existing.customUrl ?? ""} ${marketName} ${managerName}`
   );
 
   const [updated] = await db
     .update(channels)
-    .set({
-      ...updates,
-      searchText,
-      updatedAt: new Date(),
-    })
+    .set(dbSet)
     .where(eq(channels.id, id))
     .returning();
 
@@ -200,7 +295,18 @@ export async function PATCH(
     });
   }
 
-  return NextResponse.json({ channel: updated });
+  if (updated) {
+    const {
+      encryptedAccountPassword: _p,
+      encryptedTwoFactorSecret: _t,
+      ...safeUpdated
+    } = updated;
+    void _p;
+    void _t;
+    return NextResponse.json({ channel: safeUpdated });
+  }
+
+  return NextResponse.json({ ok: true });
 }
 
 export async function DELETE(

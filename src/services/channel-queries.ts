@@ -34,7 +34,7 @@ export interface ChannelListItem {
   title: string;
   avatarUrl: string | null;
   customUrl: string | null;
-  subscriberCount: number;
+  subscriberCount: number | null;
   videoCount: number;
   totalViews: number;
   status: string;
@@ -48,10 +48,12 @@ export interface ChannelListItem {
   managerName: string | null;
   managerOnline: boolean;
   isRunningAds: boolean;
-  views28d: number;
-  latestDayViews: number;
+  views28d: number | null;
+  views28dDays: number;
+  viewsEstimated: boolean;
+  latestDayViews: number | null;
   latestDayDate: string | null;
-  sparkline28d: number[];
+  sparkline28d: (number | null)[];
   googleConnectionStatus: string;
   googleEmail: string | null;
   refreshTokenExpiresAt: string | null;
@@ -193,9 +195,9 @@ function sortItems(
       case "title":
         return a.title.localeCompare(b.title, "vi") * dir;
       case "views28d":
-        return (a.views28d - b.views28d) * dir;
+        return ((a.views28d ?? -1) - (b.views28d ?? -1)) * dir;
       case "subscribers":
-        return (a.subscriberCount - b.subscriberCount) * dir;
+        return ((a.subscriberCount ?? -1) - (b.subscriberCount ?? -1)) * dir;
       case "status":
         return a.status.localeCompare(b.status, "vi") * dir;
       case "monetization":
@@ -204,7 +206,7 @@ function sortItems(
         return (a.marketName ?? "").localeCompare(b.marketName ?? "", "vi") * dir;
       case "24h":
       default:
-        return (a.latestDayViews - b.latestDayViews) * dir;
+        return ((a.latestDayViews ?? -1) - (b.latestDayViews ?? -1)) * dir;
     }
   });
 }
@@ -245,6 +247,8 @@ function queryDemoChannels(
     managerOnline: c.managerOnline,
     isRunningAds: c.isRunningAds,
     views28d: c.views28d,
+    views28dDays: 28,
+    viewsEstimated: false,
     latestDayViews: c.latestDayViews,
     latestDayDate: c.latestDayDate,
     sparkline28d: c.sparkline28d,
@@ -357,6 +361,7 @@ export async function queryChannelsWithFacets(
         avatarUrl: channels.avatarUrl,
         customUrl: channels.customUrl,
         subscriberCount: channels.subscriberCount,
+        subscriberCountHidden: channels.subscriberCountHidden,
         videoCount: channels.videoCount,
         totalViews: channels.totalViews,
         status: channels.status,
@@ -371,6 +376,8 @@ export async function queryChannelsWithFacets(
         managerLastSeen: users.lastSeenAt,
         isRunningAds: channels.isRunningAds,
         views28d: channels.views28d,
+        views28dDays: channels.views28dDays,
+        viewsEstimated: channels.viewsEstimated,
         latestDayViews: channels.latestDayViews,
         latestDayDate: channels.latestDayDate,
         sparkline28d: channels.sparkline28d,
@@ -419,7 +426,7 @@ export async function queryChannelsWithFacets(
     title: r.title,
     avatarUrl: r.avatarUrl,
     customUrl: r.customUrl,
-    subscriberCount: Number(r.subscriberCount ?? 0),
+    subscriberCount: r.subscriberCountHidden ? null : Number(r.subscriberCount ?? 0),
     videoCount: Number(r.videoCount ?? 0),
     totalViews: Number(r.totalViews ?? 0),
     status: r.status,
@@ -433,10 +440,12 @@ export async function queryChannelsWithFacets(
     managerName: r.managerName ?? null,
     managerOnline: isUserOnline(r.managerLastSeen),
     isRunningAds: r.isRunningAds,
-    views28d: Number(r.views28d ?? 0),
-    latestDayViews: Number(r.latestDayViews ?? 0),
-    latestDayDate: r.latestDayDate ?? null,
-    sparkline28d: Array.isArray(r.sparkline28d) ? r.sparkline28d : [],
+    views28d: r.views28dDays > 0 ? Number(r.views28d) : null,
+    views28dDays: r.views28dDays,
+    viewsEstimated: r.viewsEstimated,
+    latestDayViews: r.views28dDays > 0 && r.latestDayDate ? Number(r.latestDayViews) : null,
+    latestDayDate: r.views28dDays > 0 ? r.latestDayDate : null,
+    sparkline28d: r.views28dDays > 0 && Array.isArray(r.sparkline28d) ? r.sparkline28d : [],
     googleConnectionStatus: r.googleStatus ?? "disconnected",
     googleEmail: r.googleEmail ?? null,
     refreshTokenExpiresAt: r.refreshTokenExpiresAt?.toISOString() ?? null,

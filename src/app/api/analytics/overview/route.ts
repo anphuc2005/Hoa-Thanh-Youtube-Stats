@@ -8,39 +8,9 @@ import {
   buildChannelWhere,
   queryChannelsWithFacets,
 } from "@/services/channel-queries";
+import { dateRange, fillMetricDays, METRIC_SOURCES, sumKnown } from "@/lib/metrics";
+import { getUsdToVndRate } from "@/services/exchange-rate";
 import { buildDemoChannelAnalytics, DEMO_CHANNELS } from "@/services/demo-data";
-
-function computeDateRange(preset: string, fromParam?: string | null, toParam?: string | null) {
-  const now = new Date();
-  const to = toParam || now.toISOString().slice(0, 10);
-  let fromDate = new Date(now);
-
-  switch (preset) {
-    case "month":
-      fromDate = new Date(now.getFullYear(), now.getMonth(), 1);
-      break;
-    case "quarter": {
-      const qMonth = Math.floor(now.getMonth() / 3) * 3;
-      fromDate = new Date(now.getFullYear(), qMonth, 1);
-      break;
-    }
-    case "year":
-      fromDate = new Date(now.getFullYear(), 0, 1);
-      break;
-    case "custom":
-      if (fromParam) {
-        return { from: fromParam, to };
-      }
-      fromDate.setDate(now.getDate() - 28);
-      break;
-    case "28d":
-    default:
-      fromDate.setDate(now.getDate() - 28);
-      break;
-  }
-
-  return { from: fromDate.toISOString().slice(0, 10), to };
-}
 
 export async function GET(req: Request) {
   const user = await getCurrentUser();
@@ -48,11 +18,10 @@ export async function GET(req: Request) {
 
   const { searchParams } = new URL(req.url);
   const preset = searchParams.get("preset") ?? "28d";
-  const { from, to } = computeDateRange(
-    preset,
-    searchParams.get("from"),
-    searchParams.get("to")
-  );
+  let range;
+  try { range = dateRange(preset, searchParams.get("from"), searchParams.get("to")); }
+  catch (error) { return NextResponse.json({ error: (error as Error).message }, { status: 400 }); }
+  const { from, to } = range;
 
   const filters = parseFilterParams(searchParams);
   const showRevenue = canUserViewRevenue(user);
@@ -73,7 +42,7 @@ export async function GET(req: Request) {
         Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86400_000) + 1
       )
     );
-    const byDate = new Map<string, { date: string; views: number; revenueVnd: number }>();
+    const byDate = new Map<string, { date: string; views: number; revenueVnd: number | null }>();
     for (const ch of matched) {
       const demo = buildDemoChannelAnalytics(ch, days);
       for (const row of demo.series) {
@@ -81,10 +50,10 @@ export async function GET(req: Request) {
         const prev = byDate.get(row.metricDate) ?? {
           date: row.metricDate,
           views: 0,
-          revenueVnd: 0,
+          revenueVnd: null,
         };
         prev.views += row.views;
-        prev.revenueVnd += row.revenueVnd;
+        if (["connected", "expiring_soon"].includes(ch.googleConnectionStatus)) prev.revenueVnd = (prev.revenueVnd ?? 0) + row.revenueVnd;
         byDate.set(row.metricDate, prev);
       }
     }
@@ -96,8 +65,8 @@ export async function GET(req: Request) {
         revenueVnd: showRevenue ? r.revenueVnd : null,
       }));
 
-    const totalViews = series.reduce((acc, r) => acc + r.views, 0);
-    const totalRevenueVnd = series.reduce((acc, r) => acc + (r.revenueVnd ?? 0), 0);
+    const totalViews = sumKnown(series.map(r => r.views));
+    const totalRevenueVnd = sumKnown(series.map(r => r.revenueVnd));
 
     return NextResponse.json({
       from,
@@ -106,7 +75,7 @@ export async function GET(req: Request) {
       showRevenue,
       totalViews,
       totalRevenueVnd: showRevenue ? totalRevenueVnd : null,
-      series,
+      series: fillMetricDays(series.map(r => ({ ...r, metricDate: r.date })), from, to).map(r => ({ ...r, date: r.metricDate })),
     });
   }
 
@@ -118,42 +87,50 @@ export async function GET(req: Request) {
   // round-trips through the server. Both queries run concurrently.
   const filteredIds = db.select({ id: channels.id }).from(channels).where(where);
 
-  const [[{ channelCount }], rows] = await Promise.all([
+  const [[{ channelCount }], rows, { rate }] = await Promise.all([
     db.select({ channelCount: count() }).from(channels).where(where),
     db
       .select({
         date: channelDailyMetrics.metricDate,
         views: sql<number>`COALESCE(SUM(${channelDailyMetrics.views}), 0)::bigint`,
-        revenueVnd: sql<number>`COALESCE(SUM(${channelDailyMetrics.revenueVnd}), 0)::numeric`,
+        revenueUsd: showRevenue ? sql<string | null>`SUM(CASE WHEN ${channelDailyMetrics.source} = 'analytics_api_v2' THEN ${channelDailyMetrics.revenueUsd} END)` : sql<null>`NULL`,
+        channelsWithData: sql<number>`count(*)::int`,
+        revenueChannels: showRevenue ? sql<number>`count(CASE WHEN ${channelDailyMetrics.source} = 'analytics_api_v2' AND ${channelDailyMetrics.revenueUsd} IS NOT NULL THEN 1 END)::int` : sql<number>`0`,
+        estimated: sql<boolean>`bool_or(${channelDailyMetrics.source} = 'public_snapshot_v2')`,
       })
       .from(channelDailyMetrics)
       .where(
         and(
           inArray(channelDailyMetrics.channelId, filteredIds),
           gte(channelDailyMetrics.metricDate, from),
-          lte(channelDailyMetrics.metricDate, to)
+          lte(channelDailyMetrics.metricDate, to),
+          inArray(channelDailyMetrics.source, METRIC_SOURCES)
         )
       )
       .groupBy(channelDailyMetrics.metricDate)
       .orderBy(channelDailyMetrics.metricDate),
+    getUsdToVndRate(),
   ]);
 
   const series = rows.map((r) => ({
     date: r.date,
     views: Number(r.views ?? 0),
-    revenueVnd: showRevenue ? Number(r.revenueVnd ?? 0) : null,
+    revenueVnd: showRevenue && r.revenueUsd !== null ? Number(r.revenueUsd) * rate : null,
+    channelsWithData: r.channelsWithData, revenueChannels: r.revenueChannels, estimated: r.estimated,
   }));
 
-  const totalViews = series.reduce((acc, r) => acc + r.views, 0);
-  const totalRevenueVnd = series.reduce((acc, r) => acc + (r.revenueVnd ?? 0), 0);
+  const totalViews = sumKnown(series.map(r => r.views));
+  const totalRevenueVnd = sumKnown(series.map(r => r.revenueVnd));
 
   return NextResponse.json({
     from,
     to,
     channelCount: Number(channelCount ?? 0),
+    partial: series.some(r => r.channelsWithData < channelCount || (showRevenue && r.revenueChannels < channelCount)),
+    estimated: series.some(r => r.estimated),
     showRevenue,
     totalViews,
     totalRevenueVnd: showRevenue ? totalRevenueVnd : null,
-    series,
+    series: fillMetricDays(series.map(r => ({ ...r, metricDate: r.date })), from, to).map(r => ({ ...r, date: r.metricDate })),
   });
 }

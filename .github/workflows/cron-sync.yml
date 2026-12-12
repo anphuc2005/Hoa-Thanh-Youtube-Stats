@@ -2,7 +2,7 @@ name: YouTube Batch Sync Cron
 
 on:
   schedule:
-    # Chạy mỗi 30 phút để quét xoay vòng các kênh Đang Làm / Đang theo dõi
+    # Chạy mỗi 30 phút để quét xoay vòng mọi kênh, gồm kho chờ làm
     - cron: "*/30 * * * *"
   workflow_dispatch:
 

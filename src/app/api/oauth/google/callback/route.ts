@@ -58,14 +58,8 @@ export async function GET(req: Request) {
     const userInfo = await fetchGoogleUserInfo(tokens.accessToken);
     const authorizedIds = await fetchAuthorizedChannelIds(tokens.accessToken);
 
-    if (
-      authorizedIds.length > 0 &&
-      !authorizedIds.includes(channel.youtubeChannelId)
-    ) {
-      // Soft check: warn if account might not own this channel ID, still save or warn
-      console.warn(
-        `OAuth email ${userInfo.email} authorized IDs [${authorizedIds.join(",")}] vs target ${channel.youtubeChannelId}`
-      );
+    if (!authorizedIds.includes(channel.youtubeChannelId)) {
+      throw new Error("Tài khoản Google không sở hữu đúng kênh đang kết nối. Hãy chọn tài khoản/kênh YouTube phù hợp.");
     }
 
     const now = new Date();

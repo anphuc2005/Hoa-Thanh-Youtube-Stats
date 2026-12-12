@@ -67,11 +67,16 @@ export const channels = pgTable(
     recoveryEmail: text("recovery_email"),
     encryptedTwoFactorSecret: text("encrypted_two_factor_secret"),
 
+    subscriberCountHidden: boolean("subscriber_count_hidden").notNull().default(false),
+    publicStatsUpdatedAt: timestamp("public_stats_updated_at", { withTimezone: true }),
+    views28dDays: integer("views_28d_days").notNull().default(0),
+    viewsEstimated: boolean("views_estimated").notNull().default(false),
+
     // Denormalized rollup for fast list queries across 4,000+ channels
     views28d: bigint("views_28d", { mode: "number" }).notNull().default(0),
     latestDayViews: bigint("latest_day_views", { mode: "number" }).notNull().default(0),
     latestDayDate: date("latest_day_date"),
-    sparkline28d: jsonb("sparkline_28d").$type<number[]>().notNull().default([]),
+    sparkline28d: jsonb("sparkline_28d").$type<(number | null)[]>().notNull().default([]),
     lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
 
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -113,14 +118,14 @@ export const channelDailyMetrics = pgTable(
       .references(() => channels.id, { onDelete: "cascade" }),
     metricDate: date("metric_date").notNull(),
     views: bigint("views", { mode: "number" }).notNull().default(0),
-    watchTimeMinutes: bigint("watch_time_minutes", { mode: "number" }).notNull().default(0),
-    subscribersGained: integer("subscribers_gained").notNull().default(0),
-    subscribersLost: integer("subscribers_lost").notNull().default(0),
-    revenueUsd: numeric("revenue_usd", { precision: 14, scale: 4 }).notNull().default("0"),
-    revenueVnd: numeric("revenue_vnd", { precision: 18, scale: 2 }).notNull().default("0"),
-    rpmVnd: numeric("rpm_vnd", { precision: 14, scale: 2 }).notNull().default("0"),
-    avgViewDurationSec: integer("avg_view_duration_sec").notNull().default(0),
-    source: text("source").notNull().default("data_api_snapshot"), // 'analytics_api' | 'data_api_snapshot'
+    watchTimeMinutes: bigint("watch_time_minutes", { mode: "number" }),
+    subscribersGained: integer("subscribers_gained"),
+    subscribersLost: integer("subscribers_lost"),
+    revenueUsd: numeric("revenue_usd", { precision: 14, scale: 4 }),
+    revenueVnd: numeric("revenue_vnd", { precision: 18, scale: 2 }),
+    rpmVnd: numeric("rpm_vnd", { precision: 14, scale: 2 }),
+    avgViewDurationSec: integer("avg_view_duration_sec"),
+    source: text("source").notNull().default("data_api_snapshot"), // analytics_api_v2 | analytics_api_basic | public_snapshot_v2 (legacy rows retained)
   },
   (table) => [
     primaryKey({ columns: [table.channelId, table.metricDate] }),
@@ -191,5 +196,17 @@ export const syncLogs = pgTable(
     startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
   },
-  (table) => [index("sync_logs_started_idx").on(table.startedAt)]
+  (table) => [index("sync_logs_started_idx").on(table.startedAt), index("sync_logs_channel_started_idx").on(table.channelId, table.startedAt)]
 );
+
+// First and last public observations per reporting day; no invented backfill.
+export const channelPublicSnapshots = pgTable("channel_public_snapshots", {
+  channelId: uuid("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
+  metricDate: date("metric_date").notNull(),
+  firstObservedAt: timestamp("first_observed_at", { withTimezone: true }).notNull(),
+  observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+  firstTotalViews: bigint("first_total_views", { mode: "number" }).notNull(),
+  totalViews: bigint("total_views", { mode: "number" }).notNull(),
+  firstSubscribers: bigint("first_subscribers", { mode: "number" }),
+  subscribers: bigint("subscribers", { mode: "number" }),
+}, table => [primaryKey({ columns: [table.channelId, table.metricDate] })]);

@@ -87,7 +87,7 @@ export function AddChannelModal({
               json.skippedDuplicates > 0
                 ? `, bỏ qua ${json.skippedDuplicates} kênh đã tồn tại`
                 : ""
-            }.`,
+            }. Tổng view và sub đã sẵn sàng. ${(json.warnings ?? []).join(" ")}`,
           failed: json.failed,
         });
         setLinksText("");

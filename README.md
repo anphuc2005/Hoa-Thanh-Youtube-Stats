@@ -4,7 +4,7 @@ Website quản lý và thống kê hệ thống kênh YouTube, triển khai theo
 
 ## 1. Tính năng chính đã triển khai
 
-- **Danh sách kênh (`/`)**: Chế độ **Dạng bảng** & **Dạng thẻ**, biểu đồ thu nhỏ **Sparkline 28 ngày**, cột **24H** (ngày gần nhất có dữ liệu), tìm kiếm tiếng Việt không dấu, bộ lọc đa điều kiện kèm **bộ đếm số lượng bản ghi thực tế**, gom nhóm theo *Quản lý kênh (kèm trạng thái Online/Offline)* / *Trạng thái* / *Kiếm tiền* / *Tạo kênh* / *Quyền sở hữu*, sắp xếp cột, **Xuất CSV/Excel**.
+- **Danh sách kênh (`/`)**: Chế độ **Dạng bảng** & **Dạng thẻ**, biểu đồ thu nhỏ **Sparkline 28 ngày**, cột **Ngày gần nhất** (ngày báo cáo, không phải realtime 24 giờ), tìm kiếm tiếng Việt không dấu, bộ lọc đa điều kiện kèm **bộ đếm số lượng bản ghi thực tế**, gom nhóm theo *Quản lý kênh (kèm trạng thái Online/Offline)* / *Trạng thái* / *Kiếm tiền* / *Tạo kênh* / *Quyền sở hữu*, sắp xếp cột, **Xuất CSV/Excel**.
 - **Thêm kênh bằng Paste Link**: Dán 1 link hoặc hàng loạt nhiều dòng link (`@handle`, `/channel/UC...`, `/c/...`, link video bất kỳ) kèm gán sẵn *Trạng thái, Thị trường, Người phụ trách* cho cả lô.
 - **Biểu đồ tổng quan**: Tổng hợp Tổng lượt xem & Tổng doanh thu (VND) theo **đúng bộ lọc đang chọn** với các kỳ `28 ngày qua`, `Tháng này`, `Quý này`, `Năm này`, `Tùy chọn`.
 - **Chi tiết kênh (8 Tabs)**:
@@ -55,3 +55,24 @@ Nếu chưa tạo file `.env.local`, hệ thống tự động chạy **Chế đ
    - `APP_URL`: `https://hoa-thanh-youtube-stats.vercel.app`
    - `CRON_SECRET`: khớp với biến `CRON_SECRET` trên Vercel.
 2. Workflow `.github/workflows/cron-sync.yml` sẽ tự động chạy mỗi 30 phút để đồng bộ xoay vòng các kênh và giữ Supabase không bị sleep.
+
+
+## Cập nhật logic số liệu (migration 003)
+
+Với Database đang chạy, áp dụng `supabase/migration_003.sql` **trước khi triển khai code này**. File chỉ thêm bảng/cột và cho phép giá trị NULL ở các chỉ số chưa có dữ liệu; chạy lại an toàn. Không chạy lại migration 002 để thực hiện bước này.
+
+- Thêm link kênh sẽ lưu tổng view/sub/video công khai, mốc đo ban đầu và tự tải tối đa 50 video. Không cần OAuth để xem số liệu công khai. Nếu tải video lỗi, kênh vẫn được lưu và giao diện báo cần đồng bộ lại.
+- Mốc công khai đầu/cuối ngày nằm trong `channel_public_snapshots`. Ngày dùng múi giờ YouTube Pacific. Chênh lệch bộ đếm là ước tính; không đại diện cho lượt xem realtime hoặc báo cáo Analytics chính xác. Ngày đầu có thể thiếu giờ, số sub công khai bị làm tròn.
+- Không gán chênh lệch qua khoảng trống lớn hơn 36 giờ vào một ngày. Không có mốc hợp lệ thì để trống; không dựng lại lịch sử 28 ngày từ một bộ đếm tổng.
+- Báo cáo dùng nguồn `public_snapshot_v2`, `analytics_api_basic`, `analytics_api_v2`. Những bản ghi cũ vẫn được giữ trong Database nhưng không đưa vào báo cáo vì có thể bị ghi đè hoặc thuộc sai kênh. Lần đồng bộ Analytics đầu sau cập nhật sẽ tải lại tối thiểu 365 ngày cho đúng Channel ID. Kênh công khai bắt đầu tích lũy lịch sử từ mốc đo mới.
+- Giờ xem và doanh thu chưa lấy được dùng NULL/“—”. Doanh thu bằng 0 chỉ hiển thị khi YouTube thực sự trả về 0. Mất kết nối không xóa số liệu hợp lệ đã lưu. Quyền xem doanh thu vẫn áp dụng ở API.
+- Tổng hợp chỉ cộng các ngày/kênh đã có dữ liệu; hiển thị phạm vi bao phủ. RPM dùng số view của đúng các ngày có doanh thu. USD quy đổi VND theo cùng tỷ giá hiện tại ở chi tiết và tổng quan.
+- Cron chọn xoay vòng **mọi kênh**, gồm kho chờ làm; workflow GitHub phải được bật và cấu hình secret thì mới tự chạy. Lịch 30 phút/batch 20 là tần suất chạy job, không cam kết mỗi kênh được cập nhật sau 30 phút.
+
+Kiểm tra tại máy (Node.js có hỗ trợ strip TypeScript, ví dụ Node 22.18+):
+
+```bash
+npm test
+npm run lint
+npm run build
+```

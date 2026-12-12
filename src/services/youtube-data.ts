@@ -8,6 +8,7 @@ export interface ResolvedYouTubeChannel {
   avatarUrl: string | null;
   customUrl: string | null;
   subscriberCount: number;
+  subscriberCountHidden: boolean;
   videoCount: number;
   totalViews: number;
   uploadsPlaylistId: string | null;
@@ -45,6 +46,7 @@ interface YTChannelItem {
   };
   statistics?: {
     subscriberCount?: string;
+    hiddenSubscriberCount?: boolean;
     videoCount?: string;
     viewCount?: string;
   };
@@ -66,6 +68,7 @@ function mapYTChannel(item: YTChannelItem): ResolvedYouTubeChannel {
       null,
     customUrl: item.snippet?.customUrl ?? null,
     subscriberCount: Number(item.statistics?.subscriberCount ?? 0),
+    subscriberCountHidden: item.statistics?.hiddenSubscriberCount === true || item.statistics?.subscriberCount === undefined,
     videoCount: Number(item.statistics?.videoCount ?? 0),
     totalViews: Number(item.statistics?.viewCount ?? 0),
     uploadsPlaylistId: item.contentDetails?.relatedPlaylists?.uploads ?? null,
@@ -255,7 +258,7 @@ export async function fetchLatestVideosForChannel(
   const plRes = await fetch(`${YT_DATA_BASE}/playlistItems?${plParams.toString()}`, {
     cache: "no-store",
   });
-  if (!plRes.ok) return [];
+  if (!plRes.ok) throw new Error(`Không tải được danh sách video (${plRes.status}).`);
   const plData = (await plRes.json()) as {
     items?: { contentDetails?: { videoId?: string } }[];
   };
@@ -274,7 +277,7 @@ export async function fetchLatestVideosForChannel(
   const vRes = await fetch(`${YT_DATA_BASE}/videos?${vParams.toString()}`, {
     cache: "no-store",
   });
-  if (!vRes.ok) return [];
+  if (!vRes.ok) throw new Error(`Không tải được thống kê video (${vRes.status}).`);
   const vData = (await vRes.json()) as {
     items?: {
       id: string;

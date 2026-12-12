@@ -134,7 +134,7 @@ export async function fetchAuthorizedChannelIds(
       headers: { Authorization: `Bearer ${accessToken}` },
     }
   );
-  if (!res.ok) return [];
+  if (!res.ok) throw new Error("Không xác minh được kênh thuộc tài khoản Google.");
   const data = (await res.json()) as { items?: { id: string }[] };
   return (data.items ?? []).map((item) => item.id);
 }
@@ -146,7 +146,7 @@ export interface DailyAnalyticsRow {
   avgViewDurationSec: number;
   subscribersGained: number;
   subscribersLost: number;
-  revenueUsd: number;
+  revenueUsd: number | null;
 }
 
 /**
@@ -159,9 +159,9 @@ export async function fetchChannelDailyAnalytics(
   startDate: string,
   endDate: string
 ): Promise<DailyAnalyticsRow[]> {
-  const runQuery = async (metrics: string, useMine: boolean) => {
+  const runQuery = async (metrics: string) => {
     const params = new URLSearchParams({
-      ids: useMine ? "channel==MINE" : `channel==${youtubeChannelId}`,
+      ids: `channel==${youtubeChannelId}`,
       startDate,
       endDate,
       dimensions: "day",
@@ -179,38 +179,28 @@ export async function fetchChannelDailyAnalytics(
   const basicMetrics =
     "views,estimatedMinutesWatched,averageViewDuration,subscribersGained,subscribersLost";
 
-  let withMonetary = true;
-  let res = await runQuery(fullMetrics, false);
-  if (res.status === 403 || res.status === 400) {
-    // Try channel==MINE or fallback without monetary metric
-    const mineRes = await runQuery(fullMetrics, true);
-    if (mineRes.ok) {
-      res = mineRes;
-    } else {
-      withMonetary = false;
-      res = await runQuery(basicMetrics, false);
-      if (!res.ok) {
-        res = await runQuery(basicMetrics, true);
-      }
+  // Revenue may lag behind views. Keep the basic report's full date coverage.
+  const basicRes = await runQuery(basicMetrics);
+  if (!basicRes.ok) {
+    throw new Error(`YouTube Analytics API error (${basicRes.status})`);
+  }
+  const basic = (await basicRes.json()) as { rows?: (string | number)[][] };
+  const revenueByDay = new Map<string, number>();
+  const monetaryRes = await runQuery(fullMetrics);
+  if (monetaryRes.ok) {
+    const monetary = (await monetaryRes.json()) as { rows?: (string | number)[][] };
+    for (const row of monetary.rows ?? []) {
+      if (row[6] !== undefined && Number.isFinite(Number(row[6]))) revenueByDay.set(String(row[0]), Number(row[6]));
     }
   }
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`YouTube Analytics API error (${res.status}): ${errText}`);
-  }
-
-  const json = (await res.json()) as {
-    rows?: (string | number)[][];
-  };
-
-  return (json.rows ?? []).map((row) => ({
+  // Missing scope, non-monetized channel or unavailable money report is unknown, never zero.
+  return (basic.rows ?? []).map((row) => ({
     metricDate: String(row[0]),
     views: Number(row[1] ?? 0),
     watchTimeMinutes: Number(row[2] ?? 0),
     avgViewDurationSec: Number(row[3] ?? 0),
     subscribersGained: Number(row[4] ?? 0),
     subscribersLost: Number(row[5] ?? 0),
-    revenueUsd: withMonetary ? Number(row[6] ?? 0) : 0,
+    revenueUsd: revenueByDay.get(String(row[0])) ?? null,
   }));
 }

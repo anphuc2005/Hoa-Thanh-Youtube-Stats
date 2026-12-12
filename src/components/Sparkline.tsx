@@ -3,7 +3,7 @@
 import { useId } from "react";
 
 interface SparklineProps {
-  data: number[];
+  data: (number | null)[];
   width?: number;
   height?: number;
   color?: string;
@@ -29,22 +29,19 @@ export function Sparkline({
   }
 
   const values = data.length === 1 ? [data[0], data[0]] : data;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
+  const known = values.filter((v): v is number => v !== null);
+  if (!known.length) return <span className="text-slate-400">—</span>;
+  const min = Math.min(...known);
+  const max = Math.max(...known);
   const range = max - min || 1;
   const pad = 2;
-
-  const points = values.map((v, idx) => {
+  const linePath = values.map((v, idx) => {
+    if (v === null) return "";
     const x = (idx / (values.length - 1)) * (width - pad * 2) + pad;
     const y = height - pad - ((v - min) / range) * (height - pad * 2);
-    return { x, y };
-  });
-
-  const linePath = points
-    .map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-    .join(" ");
-
-  const areaPath = `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${height} L ${points[0].x.toFixed(1)} ${height} Z`;
+    const command = idx > 0 && values[idx - 1] !== null ? "L" : "M";
+    return `${command} ${x.toFixed(1)} ${y.toFixed(1)} l 0.01 0`;
+  }).join(" ");
 
   return (
     <svg
@@ -60,7 +57,6 @@ export function Sparkline({
           <stop offset="100%" stopColor={color} stopOpacity={0} />
         </linearGradient>
       </defs>
-      <path d={areaPath} fill={`url(#${gradId})`} />
       <path
         d={linePath}
         fill="none"

@@ -32,7 +32,9 @@ interface OverviewResponse {
   to: string;
   channelCount: number;
   showRevenue: boolean;
-  totalViews: number;
+  totalViews: number | null;
+  partial?: boolean;
+  estimated?: boolean;
   totalRevenueVnd: number | null;
   series: { date: string; views: number; revenueVnd: number | null }[];
 }
@@ -46,6 +48,7 @@ export function OverviewChartModal({
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [data, setData] = useState<OverviewResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [fetchedKey, setFetchedKey] = useState("");
 
   const currentKey = `${open}|${preset}|${fromDate}|${toDate}|${filterQueryString}`;
@@ -71,10 +74,11 @@ export function OverviewChartModal({
           signal: controller.signal,
         });
         const json = (await res.json()) as OverviewResponse;
-        setData(json);
+        if (res.ok) { setData(json); setError(null); }
+        else { setData(null); setError((json as unknown as { error?: string }).error ?? "Không tải được số liệu."); }
         setFetchedKey(key);
       } catch {
-        // aborted
+        if (!controller.signal.aborted) { setData(null); setError("Không kết nối được máy chủ."); setFetchedKey(key); }
       }
     })();
 
@@ -113,6 +117,10 @@ export function OverviewChartModal({
         </div>
 
         <div className="p-5 space-y-5 overflow-y-auto">
+          <p className="text-xs text-slate-500">Tổng các ngày/kênh đã có dữ liệu trong kỳ; — là chưa có dữ liệu. Ngày báo cáo theo YouTube (Pacific).
+            {data?.partial && " Một số kênh chưa có đủ số liệu hoặc doanh thu."}
+            {data?.estimated && " Có lượt xem ước tính từ chênh lệch bộ đếm công khai."}
+          </p>
           {/* Date range selector */}
           <div className="flex flex-wrap items-center gap-2">
             {OVERVIEW_PRESETS.map((p) => (
@@ -153,6 +161,7 @@ export function OverviewChartModal({
             )}
           </div>
 
+          {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
           {loading ? (
             <div className="h-72 flex items-center justify-center text-slate-500 gap-2 text-sm">
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -167,10 +176,10 @@ export function OverviewChartModal({
                     <Eye className="h-4 w-4 text-blue-500" />
                   </div>
                   <p className="text-2xl font-bold text-slate-900 tabular-nums">
-                    {formatCompactVi(data.totalViews)}
+                    {data.totalViews === null ? "—" : formatCompactVi(data.totalViews)}
                   </p>
                   <p className="text-xs text-slate-500 tabular-nums mt-0.5">
-                    Chính xác: {formatExactNumber(data.totalViews)} lượt xem
+                    Đã ghi nhận: {data.totalViews === null ? "Chưa có dữ liệu trong kỳ" : formatExactNumber(data.totalViews)} lượt xem
                   </p>
                 </div>
 
@@ -182,10 +191,10 @@ export function OverviewChartModal({
                   {data.showRevenue ? (
                     <>
                       <p className="text-2xl font-bold text-emerald-700 tabular-nums">
-                        {formatVnd(data.totalRevenueVnd, true)}
+                        {data.totalRevenueVnd === null ? "—" : formatVnd(data.totalRevenueVnd, true)}
                       </p>
                       <p className="text-xs text-slate-500 tabular-nums mt-0.5">
-                        Chính xác: {formatVnd(data.totalRevenueVnd)}
+                        Đã ghi nhận: {data.totalRevenueVnd === null ? "Chưa có dữ liệu doanh thu" : formatVnd(data.totalRevenueVnd)}
                       </p>
                     </>
                   ) : (

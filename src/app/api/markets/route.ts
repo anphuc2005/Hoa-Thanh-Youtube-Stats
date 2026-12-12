@@ -36,8 +36,9 @@ export async function GET() {
       createdAt: markets.createdAt,
       channelCount: sql<number>`COUNT(${channels.id})::int`,
       activeCount: sql<number>`COUNT(CASE WHEN ${channels.status} = 'Đang Làm' THEN 1 END)::int`,
-      views28d: sql<number>`COALESCE(SUM(${channels.views28d}), 0)::bigint`,
-      subscribersTotal: sql<number>`COALESCE(SUM(${channels.subscriberCount}), 0)::bigint`,
+      views28d: sql<number | null>`SUM(CASE WHEN ${channels.views28dDays} > 0 THEN ${channels.views28d} END)::bigint`,
+      estimated: sql<boolean>`COALESCE(bool_or(${channels.viewsEstimated}), false)`,
+      subscribersTotal: sql<number | null>`SUM(CASE WHEN NOT ${channels.subscriberCountHidden} THEN ${channels.subscriberCount} END)::bigint`,
     })
     .from(markets)
     .leftJoin(channels, eq(channels.marketId, markets.id))
@@ -47,8 +48,8 @@ export async function GET() {
   return NextResponse.json({
     markets: rows.map((r) => ({
       ...r,
-      views28d: Number(r.views28d ?? 0),
-      subscribersTotal: Number(r.subscribersTotal ?? 0),
+      views28d: r.views28d === null ? null : Number(r.views28d),
+      subscribersTotal: r.subscribersTotal === null ? null : Number(r.subscribersTotal),
     })),
   });
 }

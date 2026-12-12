@@ -10,6 +10,8 @@ import {
   queryChannelsWithFacets,
   type ChannelFilterInput,
 } from "@/services/channel-queries";
+import { savePublicStats } from "@/services/public-stats";
+import { syncChannelVideos } from "@/services/channel-sync";
 import { resolveYouTubeChannels } from "@/services/youtube-data";
 
 export function parseFilterParams(searchParams: URLSearchParams): ChannelFilterInput {
@@ -112,6 +114,7 @@ export async function POST(req: Request) {
     );
   }
 
+  const observedAt = new Date();
   const { resolved, failed } = await resolveYouTubeChannels(targets);
   if (resolved.length === 0) {
     return NextResponse.json(
@@ -159,6 +162,7 @@ export async function POST(req: Request) {
 
   const toInsert = resolved.filter((r) => !existingSet.has(r.youtubeChannelId));
   let addedCount = 0;
+  const warnings: string[] = [];
 
   for (const ch of toInsert) {
     const searchText = normalizeVietnamese(
@@ -173,6 +177,7 @@ export async function POST(req: Request) {
         avatarUrl: ch.avatarUrl,
         customUrl: ch.customUrl,
         subscriberCount: ch.subscriberCount,
+        subscriberCountHidden: ch.subscriberCountHidden,
         videoCount: ch.videoCount,
         totalViews: ch.totalViews,
         status: parsedBody.data.status,
@@ -190,6 +195,12 @@ export async function POST(req: Request) {
 
     if (inserted) {
       addedCount++;
+      await savePublicStats(inserted.id, ch, observedAt);
+      try {
+        await syncChannelVideos(inserted.id, ch.youtubeChannelId, ch.uploadsPlaylistId);
+      } catch {
+        warnings.push(`${ch.title}: đã lưu số liệu kênh; chưa tải được video, sẽ thử lại khi đồng bộ.`);
+      }
       await db.insert(channelAuditLogs).values({
         channelId: inserted.id,
         actorId: user.id,
@@ -204,6 +215,7 @@ export async function POST(req: Request) {
 
   return NextResponse.json({
     addedCount,
+    warnings,
     skippedDuplicates: resolved.length - toInsert.length,
     failed,
   });

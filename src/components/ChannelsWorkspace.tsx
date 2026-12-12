@@ -278,7 +278,7 @@ export function ChannelsWorkspace({
           <p className="text-xs text-slate-500 mt-0.5">
             {pendingMode
               ? "Danh sách kênh chưa làm hoặc chưa có nhân sự phụ trách — bấm Nhận kênh để quản lý."
-              : "Theo dõi nhanh quy mô, xu hướng lượt xem 28 ngày, số liệu ngày gần nhất và Analytics từng kênh."}
+              : "Tổng view/sub có ngay khi thêm kênh. Tăng trưởng cần lịch sử theo dõi; ≈ là số ước tính, — là chưa có dữ liệu."}
           </p>
         </div>
 
@@ -615,10 +615,10 @@ export function ChannelsWorkspace({
                           <th className="py-2.5 px-3 text-right">
                             <button
                               onClick={() => toggleSort("24h")}
-                              title="Bấm để sắp xếp theo 24H"
+                              title="Bấm để sắp xếp theo Ngày gần nhất"
                               className="inline-flex items-center gap-1 hover:text-slate-900"
                             >
-                              <span>24H</span>
+                              <span>Ngày gần nhất</span>
                               <ArrowUpDown className="h-3 w-3" />
                             </button>
                           </th>
@@ -686,7 +686,7 @@ export function ChannelsWorkspace({
                                     {renderConnectionBadge(item)}
                                   </div>
                                   <p className="text-xs text-slate-500 tabular-nums">
-                                    {formatCompactVi(item.subscriberCount)} sub •{" "}
+                                    {item.subscriberCount === null ? "Sub không công khai" : `${formatCompactVi(item.subscriberCount)} sub`} • {formatCompactVi(item.totalViews)} view tổng • {formatCompactVi(item.videoCount)} video •{" "}
                                     {item.cmsNetwork || "—"}
                                   </p>
                                 </div>
@@ -695,16 +695,16 @@ export function ChannelsWorkspace({
 
                             <td className="py-2.5 px-3">
                               <div className="flex items-center gap-2.5">
-                                <Sparkline data={item.sparkline28d} />
+                                <div><Sparkline data={item.sparkline28d} /><p className="text-[10px] text-slate-400">{item.views28dDays ? `${item.views28dDays}/28 ngày có số liệu${item.viewsEstimated ? " · ước tính" : ""}` : "Đang thu thập lịch sử"}</p></div>
                                 <span className="text-xs font-semibold text-slate-800 tabular-nums">
-                                  {formatCompactVi(item.views28d)}
+                                  {item.views28d === null ? "—" : `${item.viewsEstimated ? "≈ " : ""}${formatCompactVi(item.views28d)}`}
                                 </span>
                               </div>
                             </td>
 
                             <td className="py-2.5 px-3 text-right">
                               <p className="text-xs font-semibold text-slate-900 tabular-nums">
-                                {formatCompactVi(item.latestDayViews)}
+                                {item.latestDayViews === null ? "—" : formatCompactVi(item.latestDayViews)}
                               </p>
                               <p className="text-[11px] text-slate-400 tabular-nums">
                                 {item.latestDayDate
@@ -805,7 +805,7 @@ export function ChannelsWorkspace({
                                 {item.title}
                               </p>
                               <p className="text-xs text-slate-500 tabular-nums">
-                                {formatCompactVi(item.subscriberCount)} sub •{" "}
+                                {item.subscriberCount === null ? "Sub không công khai" : `${formatCompactVi(item.subscriberCount)} sub`} • {formatCompactVi(item.totalViews)} view tổng • {formatCompactVi(item.videoCount)} video •{" "}
                                 {item.cmsNetwork || "—"}
                               </p>
                             </div>
@@ -815,10 +815,10 @@ export function ChannelsWorkspace({
                         <div className="flex items-center justify-between bg-slate-50 rounded-lg px-3 py-2">
                           <div>
                             <p className="text-[11px] text-slate-500">
-                              View 28 ngày
+                              View 28 ngày · {item.views28dDays}/28 ngày có số liệu
                             </p>
                             <p className="text-sm font-bold text-slate-900 tabular-nums">
-                              {formatCompactVi(item.views28d)}
+                              {item.views28d === null ? "—" : `${item.viewsEstimated ? "≈ " : ""}${formatCompactVi(item.views28d)}`}
                             </p>
                           </div>
                           <Sparkline data={item.sparkline28d} width={96} height={28} />
@@ -855,7 +855,7 @@ export function ChannelsWorkspace({
                           {item.marketName ?? "Chưa phân thị trường"}
                         </span>
                         <span className="tabular-nums font-medium text-slate-700">
-                          24H: {formatCompactVi(item.latestDayViews)}
+                          Ngày gần nhất: {item.latestDayViews === null ? "—" : formatCompactVi(item.latestDayViews)}
                         </span>
                       </div>
                     </div>

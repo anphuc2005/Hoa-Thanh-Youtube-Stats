@@ -13,8 +13,9 @@ interface MarketStat {
   color: string;
   channelCount: number;
   activeCount: number;
-  views28d: number;
-  subscribersTotal: number;
+  views28d: number | null;
+  estimated?: boolean;
+  subscribersTotal: number | null;
 }
 
 export function MarketsClient({ userRole }: { userRole: string }) {
@@ -188,15 +189,15 @@ export function MarketsClient({ userRole }: { userRole: string }) {
                     </p>
                   </div>
                   <div className="rounded-lg bg-slate-50 p-2.5">
-                    <p className="text-[11px] text-slate-500">View 28 ngày</p>
+                    <p className="text-[11px] text-slate-500">View 28 ngày (đã ghi nhận)</p>
                     <p className="text-sm font-bold text-slate-900 tabular-nums">
-                      {formatCompactVi(m.views28d)}
+                      {m.views28d === null ? "—" : `${m.estimated ? "≈ " : ""}${formatCompactVi(m.views28d)}`}
                     </p>
                   </div>
                   <div className="rounded-lg bg-slate-50 p-2.5">
                     <p className="text-[11px] text-slate-500">Tổng Sub</p>
                     <p className="text-sm font-bold text-slate-900 tabular-nums">
-                      {formatCompactVi(m.subscribersTotal)}
+                      {m.subscribersTotal === null ? "—" : formatCompactVi(m.subscribersTotal)}
                     </p>
                   </div>
                 </div>

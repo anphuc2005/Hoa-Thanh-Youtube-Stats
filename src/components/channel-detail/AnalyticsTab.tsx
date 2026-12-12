@@ -49,26 +49,31 @@ interface AnalyticsResponse {
   from: string;
   to: string;
   showRevenue: boolean;
+  coverageDays: number;
+  analyticsDays: number;
+  revenueDays: number;
+  estimated: boolean;
+  publicStats: { totalViews: number; subscribers: number | null; videoCount: number; updatedAt: string | null };
   isConnected: boolean;
   connectionStatus: string;
   googleEmail: string | null;
   refreshTokenExpiresAt: string | null;
   exchangeRate: number;
   kpis: {
-    views: number;
-    watchTimeMinutes: number;
-    subscribersTotal: number;
-    subscribersNet: number;
+    views: number | null;
+    watchTimeMinutes: number | null;
+    subscribersTotal: number | null;
+    subscribersNet: number | null;
     revenueVnd: number | null;
     revenueUsd: number | null;
     rpmVnd: number | null;
-    avgViewDurationSec: number;
+    avgViewDurationSec: number | null;
   };
   series: {
     metricDate: string;
-    views: number;
-    watchTimeMinutes: number;
-    subscribersNet: number;
+    views: number | null;
+    watchTimeMinutes: number | null;
+    subscribersNet: number | null;
     revenueVnd: number | null;
     revenueUsd: number | null;
   }[];
@@ -92,6 +97,7 @@ export function AnalyticsTab({
   const [currency12m, setCurrency12m] = useState<"VND" | "USD">("VND");
   const [disconnecting, setDisconnecting] = useState(false);
   const [data, setData] = useState<AnalyticsResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [fetchedKey, setFetchedKey] = useState("");
   const [nowMs] = useState(() => Date.now());
 
@@ -119,10 +125,11 @@ export function AnalyticsTab({
           signal: controller.signal,
         });
         const json = (await res.json()) as AnalyticsResponse;
-        if (res.ok) setData(json);
+        if (res.ok) { setData(json); setError(null); }
+        else { setData(null); setError((json as unknown as { error?: string }).error ?? "Không tải được số liệu."); }
         setFetchedKey(key);
       } catch {
-        // aborted
+        if (!controller.signal.aborted) { setData(null); setError("Không kết nối được máy chủ."); setFetchedKey(key); }
       }
     })();
 
@@ -232,14 +239,14 @@ export function AnalyticsTab({
                 <AlertTriangle className="h-4 w-4 text-amber-500" />
                 <span>
                   {googleStatus === "expired"
-                    ? "Kết nối Google đã hết hạn (chu kỳ 7 ngày)"
+                    ? "Kết nối Google đã hết hạn"
                     : "Kênh chưa kết nối Google"}
                 </span>
               </div>
               <p className="text-slate-600">
                 {canManageOAuth
-                  ? "Lượt xem và doanh thu hiển thị 0 là do chưa kết nối Google OAuth để lấy dữ liệu Analytics riêng tư (vẫn cập nhật được tổng Subscriber & Video công khai)."
-                  : "Kênh chưa kết nối Google Analytics nên lượt xem và doanh thu hiển thị 0. Liên hệ Admin để kết nối tự động."}
+                  ? "Tổng view, sub và video công khai vẫn được cập nhật. Kết nối đúng tài khoản sở hữu kênh để bổ sung giờ xem và doanh thu."
+                  : "Tổng view, sub và video công khai vẫn được cập nhật. Liên hệ Admin nếu cần kết nối Analytics riêng tư."}
               </p>
             </>
           )}
@@ -249,6 +256,7 @@ export function AnalyticsTab({
           <div className="flex items-center gap-2">
             {(googleStatus === "disconnected" ||
               googleStatus === "expired" ||
+              googleStatus === "error" ||
               googleStatus === "expiring_soon") && (
               <a
                 href={`/api/oauth/google/connect?channelId=${channelId}`}
@@ -279,6 +287,20 @@ export function AnalyticsTab({
       </div>
       )}
 
+      {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
+      {data && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div className="flex flex-wrap justify-between gap-2 text-xs text-slate-500">
+            <span>Số liệu công khai · Tổng tích lũy của kênh</span>
+            <span>{data.publicStats.updatedAt ? `Cập nhật: ${new Date(data.publicStats.updatedAt).toLocaleString("vi-VN")}` : "Chưa ghi nhận thời điểm cập nhật"}</span>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <div><p className="text-xs text-slate-500">Tổng lượt xem</p><p className="text-xl font-bold">{formatCompactVi(data.publicStats.totalViews)}</p></div>
+            <div><p className="text-xs text-slate-500">Người đăng ký (YouTube làm tròn)</p><p className="text-xl font-bold">{data.publicStats.subscribers === null ? "Không công khai" : formatCompactVi(data.publicStats.subscribers)}</p></div>
+            <div><p className="text-xs text-slate-500">Video công khai</p><p className="text-xl font-bold">{formatExactNumber(data.publicStats.videoCount)}</p></div>
+          </div>
+        </div>
+      )}
       {/* Period selector */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -327,6 +349,13 @@ export function AnalyticsTab({
             loading ? "opacity-60" : "opacity-100"
           }`}
         >
+          <p className="text-xs text-slate-500">
+            {data.coverageDays ? `Có số liệu ${data.coverageDays} ngày trong khoảng đã chọn (${data.from} → ${data.to}).` : "Chưa có lịch sử trong khoảng này. Số liệu tăng trưởng sẽ xuất hiện sau các lần cập nhật tiếp theo."}
+            {data.estimated && " Có số ước tính từ chênh lệch bộ đếm công khai; ngày đầu có thể chưa đủ ngày. Sub tăng/giảm có sai số do làm tròn."}
+            {data.analyticsDays > 0 && ` Analytics: ${data.analyticsDays} ngày.`}
+            {data.showRevenue && data.revenueDays > 0 && ` Doanh thu: ${data.revenueDays} ngày có dữ liệu.`}
+            {" Ngày báo cáo theo múi giờ YouTube (Pacific). Dữ liệu có thể trễ; — là chưa có dữ liệu."}
+          </p>
           {/* 6 KPI Cards */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
             {/* 1. Views */}
@@ -340,14 +369,14 @@ export function AnalyticsTab({
               }`}
             >
               <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
-                <span>Số lượt xem</span>
+                <span>Lượt xem trong kỳ</span>
                 <Eye className="h-3.5 w-3.5 text-blue-500" />
               </div>
               <p className="text-lg font-bold text-slate-900 tabular-nums">
-                {formatCompactVi(data.kpis.views)}
+                {data.kpis.views === null ? "—" : formatCompactVi(data.kpis.views)}
               </p>
               <p className="text-[11px] text-slate-500 tabular-nums truncate">
-                {formatExactNumber(data.kpis.views)}
+                {data.kpis.views === null ? "Chưa có lịch sử" : formatExactNumber(data.kpis.views)}
               </p>
             </button>
 
@@ -366,10 +395,10 @@ export function AnalyticsTab({
                 <Clock className="h-3.5 w-3.5 text-violet-500" />
               </div>
               <p className="text-lg font-bold text-slate-900 tabular-nums">
-                {formatMinutesToHours(data.kpis.watchTimeMinutes).compact}
+                {data.kpis.watchTimeMinutes === null ? "—" : formatMinutesToHours(data.kpis.watchTimeMinutes).compact}
               </p>
               <p className="text-[11px] text-slate-500 tabular-nums truncate">
-                {formatMinutesToHours(data.kpis.watchTimeMinutes).exact}
+                {data.kpis.watchTimeMinutes === null ? "Cần dữ liệu Analytics" : formatMinutesToHours(data.kpis.watchTimeMinutes).exact}
               </p>
             </button>
 
@@ -384,16 +413,14 @@ export function AnalyticsTab({
               }`}
             >
               <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
-                <span>Số người đăng ký</span>
+                <span>Sub tăng/giảm trong kỳ</span>
                 <Users className="h-3.5 w-3.5 text-sky-500" />
               </div>
               <p className="text-lg font-bold text-slate-900 tabular-nums">
-                {data.isConnected
-                  ? `+${formatCompactVi(data.kpis.subscribersNet)}`
-                  : formatCompactVi(data.kpis.subscribersTotal)}
+                {data.kpis.subscribersNet === null ? "—" : `${data.kpis.subscribersNet > 0 ? "+" : ""}${formatCompactVi(data.kpis.subscribersNet)}`}
               </p>
               <p className="text-[11px] text-slate-500 tabular-nums truncate">
-                Tổng: {formatCompactVi(data.kpis.subscribersTotal)} sub
+                Tổng: {data.kpis.subscribersTotal === null ? "Không công khai" : formatCompactVi(data.kpis.subscribersTotal)} sub
               </p>
             </button>
 
@@ -415,14 +442,14 @@ export function AnalyticsTab({
               {data.showRevenue ? (
                 <>
                   <p className="text-lg font-bold text-emerald-700 tabular-nums truncate">
-                    {formatVnd(data.kpis.revenueVnd, true)}
+                    {data.kpis.revenueVnd === null ? "—" : formatVnd(data.kpis.revenueVnd, true)}
                   </p>
                   <p className="text-[11px] text-slate-500 tabular-nums truncate">
-                    {formatUsd(data.kpis.revenueUsd)}
+                    {data.kpis.revenueUsd === null ? "Chưa có dữ liệu doanh thu" : formatUsd(data.kpis.revenueUsd)}
                   </p>
                 </>
               ) : (
-                <p className="text-xs text-slate-400 italic mt-1">Đã ẩn theo RBAC</p>
+                <p className="text-xs text-slate-400 italic mt-1">Bạn không có quyền xem doanh thu</p>
               )}
             </button>
 
@@ -433,7 +460,7 @@ export function AnalyticsTab({
                 <TrendingUp className="h-3.5 w-3.5 text-amber-500" />
               </div>
               <p className="text-lg font-bold text-slate-900 tabular-nums">
-                {data.showRevenue && data.isConnected && data.kpis.rpmVnd !== null
+                {data.showRevenue && data.kpis.rpmVnd !== null
                   ? formatVnd(data.kpis.rpmVnd)
                   : "—"}
               </p>
@@ -449,7 +476,7 @@ export function AnalyticsTab({
                 <Timer className="h-3.5 w-3.5 text-slate-500" />
               </div>
               <p className="text-lg font-bold text-slate-900 tabular-nums">
-                {data.isConnected
+                {data.kpis.avgViewDurationSec !== null
                   ? formatAvgDurationMinutes(data.kpis.avgViewDurationSec)
                   : "—"}
               </p>
@@ -467,6 +494,7 @@ export function AnalyticsTab({
                 Bấm vào 4 thẻ KPI ở trên để chuyển đổi chỉ số
               </span>
             </div>
+            {data.series.every(r => r[selectedMetric] === null) && <p className="text-sm text-slate-500">Chưa có dữ liệu cho chỉ số này.</p>}
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={data.series}>
@@ -505,7 +533,7 @@ export function AnalyticsTab({
           </div>
 
           {/* Independent 12-Month Revenue Section */}
-          {data.showRevenue && (
+          {data.showRevenue && data.revenue12Months.length > 0 && (
             <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -513,7 +541,7 @@ export function AnalyticsTab({
                     Doanh thu 12 tháng gần nhất
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Tổng 12 tháng:{" "}
+                    Tổng các ngày đã có dữ liệu:{" "}
                     <span className="font-bold text-emerald-700 tabular-nums">
                       {currency12m === "VND"
                         ? formatVnd(total12m)

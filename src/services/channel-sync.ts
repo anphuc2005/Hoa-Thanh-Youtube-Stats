@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lte, inArray, notInArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   channelDailyMetrics,
@@ -7,6 +7,8 @@ import {
   channelVideos,
   syncLogs,
 } from "@/db/schema";
+import { METRIC_SOURCES, reportingDate, shiftDate } from "@/lib/metrics";
+import { savePublicStats } from "./public-stats";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { getUsdToVndRate } from "@/services/exchange-rate";
 import {
@@ -19,38 +21,43 @@ import {
 } from "@/services/youtube-data";
 
 function formatDateYmd(d: Date): string {
-  return d.toISOString().slice(0, 10);
+  return reportingDate(d);
 }
 
 export async function recomputeChannelRollup(channelId: string) {
   const db = getDb();
-  const sinceDate = new Date();
-  sinceDate.setDate(sinceDate.getDate() - 35);
-  const sinceStr = formatDateYmd(sinceDate);
+  const today = reportingDate();
+  const sinceStr = shiftDate(today, -27);
 
   const rows = await db
     .select({
       metricDate: channelDailyMetrics.metricDate,
       views: channelDailyMetrics.views,
+      source: channelDailyMetrics.source,
     })
     .from(channelDailyMetrics)
     .where(
       and(
         eq(channelDailyMetrics.channelId, channelId),
-        gte(channelDailyMetrics.metricDate, sinceStr)
+        gte(channelDailyMetrics.metricDate, sinceStr),
+        lte(channelDailyMetrics.metricDate, today),
+        inArray(channelDailyMetrics.source, METRIC_SOURCES)
       )
     )
     .orderBy(channelDailyMetrics.metricDate);
 
-  const last28 = rows.slice(-28);
+  const last28 = rows;
   const views28d = last28.reduce((acc, r) => acc + Number(r.views || 0), 0);
-  const sparkline28d = last28.map((r) => Number(r.views || 0));
+  const byDate = new Map(rows.map(r => [r.metricDate, r.views]));
+  const sparkline28d = Array.from({ length: 28 }, (_, i) => byDate.get(shiftDate(sinceStr, i)) ?? null);
   const latest = rows[rows.length - 1];
 
   await db
     .update(channels)
     .set({
       views28d,
+      views28dDays: rows.length,
+      viewsEstimated: rows.some(r => r.source === "public_snapshot_v2"),
       latestDayViews: latest ? Number(latest.views) : 0,
       latestDayDate: latest ? latest.metricDate : null,
       sparkline28d,
@@ -93,112 +100,25 @@ export async function syncSingleChannel(
       throw new Error("Không tìm thấy kênh");
     }
 
-    const previousTotalViews = Number(channel.totalViews || 0);
+    if (!process.env.YOUTUBE_API_KEY) throw new Error("Chưa cấu hình YOUTUBE_API_KEY.");
 
     // 1. Public YouTube Data API v3 sync
     let uploadsPlaylistId: string | null = null;
+    let videoNote = "";
     if (process.env.YOUTUBE_API_KEY) {
+      const observedAt = new Date();
       const [ytChannel] = await fetchChannelsBatchByIds([channel.youtubeChannelId]);
       if (ytChannel) {
         uploadsPlaylistId = ytChannel.uploadsPlaylistId;
-        await db
-          .update(channels)
-          .set({
-            title: ytChannel.title,
-            avatarUrl: ytChannel.avatarUrl,
-            customUrl: ytChannel.customUrl,
-            subscriberCount: ytChannel.subscriberCount,
-            videoCount: ytChannel.videoCount,
-            totalViews: ytChannel.totalViews,
-            updatedAt: new Date(),
-          })
-          .where(eq(channels.id, channelId));
-
-        // Snapshot fallback metric if channel has no Google OAuth connection
-        const [conn] = await db
-          .select()
-          .from(channelGoogleConnections)
-          .where(eq(channelGoogleConnections.channelId, channelId))
-          .limit(1);
-
-        if (!conn || conn.status !== "connected") {
-          const deltaViews =
-            previousTotalViews > 0 && ytChannel.totalViews >= previousTotalViews
-              ? ytChannel.totalViews - previousTotalViews
-              : 0;
-          const todayStr = formatDateYmd(new Date());
-          await db
-            .insert(channelDailyMetrics)
-            .values({
-              channelId,
-              metricDate: todayStr,
-              views: deltaViews,
-              source: "data_api_snapshot",
-            })
-            .onConflictDoUpdate({
-              target: [channelDailyMetrics.channelId, channelDailyMetrics.metricDate],
-              set: {
-                views: sql`CASE WHEN ${channelDailyMetrics.source} = 'analytics_api' THEN ${channelDailyMetrics.views} ELSE EXCLUDED.views END`,
-              },
-            });
-        }
+        await savePublicStats(channelId, ytChannel, observedAt);
+      } else {
+        throw new Error("Kênh không còn công khai hoặc không tồn tại trên YouTube.");
       }
 
-      // Sync latest 50 videos
-      const latestVideos = await fetchLatestVideosForChannel(
-        uploadsPlaylistId,
-        channel.youtubeChannelId,
-        50
-      );
-
-      if (latestVideos.length > 0) {
-        for (const v of latestVideos) {
-          await db
-            .insert(channelVideos)
-            .values({
-              channelId,
-              youtubeVideoId: v.youtubeVideoId,
-              title: v.title,
-              thumbnailUrl: v.thumbnailUrl,
-              publishedAt: new Date(v.publishedAt),
-              viewCount: v.viewCount,
-              likeCount: v.likeCount,
-              commentCount: v.commentCount,
-              durationSec: v.durationSec,
-              syncedAt: new Date(),
-            })
-            .onConflictDoUpdate({
-              target: [channelVideos.channelId, channelVideos.youtubeVideoId],
-              set: {
-                title: v.title,
-                thumbnailUrl: v.thumbnailUrl,
-                viewCount: v.viewCount,
-                likeCount: v.likeCount,
-                commentCount: v.commentCount,
-                syncedAt: new Date(),
-              },
-            });
-        }
-
-        // Prune beyond latest 50 videos to preserve Free DB storage
-        const keepRows = await db
-          .select({ id: channelVideos.id })
-          .from(channelVideos)
-          .where(eq(channelVideos.channelId, channelId))
-          .orderBy(desc(channelVideos.publishedAt))
-          .limit(50);
-
-        const keepIds = keepRows.map((r) => r.id);
-        if (keepIds.length > 0) {
-          await db
-            .delete(channelVideos)
-            .where(
-              and(
-                eq(channelVideos.channelId, channelId),
-                notInArray(channelVideos.id, keepIds)
-              )
-            );
-        }
+      try {
+        await syncChannelVideos(channelId, channel.youtubeChannelId, uploadsPlaylistId);
+      } catch {
+        videoNote = "; chưa tải được video, hệ thống sẽ thử lại ở lần đồng bộ sau";
       }
     }
 
@@ -229,8 +149,10 @@ export async function syncSingleChannel(
         }
 
         const endDate = new Date();
+        const [verifiedHistory] = await db.select({ day: channelDailyMetrics.metricDate }).from(channelDailyMetrics)
+          .where(and(eq(channelDailyMetrics.channelId, channelId), inArray(channelDailyMetrics.source, ["analytics_api_v2", "analytics_api_basic"]))).limit(1);
         const startDate = new Date();
-        startDate.setDate(endDate.getDate() - backfillDays);
+        startDate.setDate(endDate.getDate() - (verifiedHistory ? backfillDays : Math.max(365, backfillDays)));
 
         const dailyRows = await fetchChannelDailyAnalytics(
           accessToken,
@@ -240,39 +162,29 @@ export async function syncSingleChannel(
         );
 
         const { rate } = await getUsdToVndRate();
-        for (const row of dailyRows) {
-          const revenueVnd = row.revenueUsd * rate;
-          const rpmVnd = row.views > 0 ? (revenueVnd / row.views) * 1000 : 0;
-
-          await db
-            .insert(channelDailyMetrics)
-            .values({
-              channelId,
-              metricDate: row.metricDate,
-              views: row.views,
-              watchTimeMinutes: row.watchTimeMinutes,
-              subscribersGained: row.subscribersGained,
-              subscribersLost: row.subscribersLost,
-              revenueUsd: row.revenueUsd.toFixed(4),
-              revenueVnd: revenueVnd.toFixed(2),
-              rpmVnd: rpmVnd.toFixed(2),
-              avgViewDurationSec: row.avgViewDurationSec,
-              source: "analytics_api",
-            })
-            .onConflictDoUpdate({
-              target: [channelDailyMetrics.channelId, channelDailyMetrics.metricDate],
-              set: {
-                views: row.views,
-                watchTimeMinutes: row.watchTimeMinutes,
-                subscribersGained: row.subscribersGained,
-                subscribersLost: row.subscribersLost,
-                revenueUsd: row.revenueUsd.toFixed(4),
-                revenueVnd: revenueVnd.toFixed(2),
-                rpmVnd: rpmVnd.toFixed(2),
-                avgViewDurationSec: row.avgViewDurationSec,
-                source: "analytics_api",
-              },
-            });
+        if (dailyRows.length) {
+          const values = dailyRows.map(row => {
+            const revenueVnd = row.revenueUsd === null ? null : row.revenueUsd * rate;
+            const rpmVnd = revenueVnd !== null && row.views > 0 ? revenueVnd / row.views * 1000 : null;
+            return {
+              channelId, metricDate: row.metricDate, views: row.views,
+              watchTimeMinutes: row.watchTimeMinutes, subscribersGained: row.subscribersGained,
+              subscribersLost: row.subscribersLost, avgViewDurationSec: row.avgViewDurationSec,
+              revenueUsd: row.revenueUsd?.toFixed(4) ?? null, revenueVnd: revenueVnd?.toFixed(2) ?? null,
+              rpmVnd: rpmVnd?.toFixed(2) ?? null,
+              source: row.revenueUsd === null ? "analytics_api_basic" : "analytics_api_v2",
+            };
+          });
+          await db.insert(channelDailyMetrics).values(values).onConflictDoUpdate({
+            target: [channelDailyMetrics.channelId, channelDailyMetrics.metricDate],
+            set: {
+              views: sql`excluded.views`, watchTimeMinutes: sql`excluded.watch_time_minutes`,
+              subscribersGained: sql`excluded.subscribers_gained`, subscribersLost: sql`excluded.subscribers_lost`,
+              avgViewDurationSec: sql`excluded.avg_view_duration_sec`,
+              revenueUsd: sql`excluded.revenue_usd`, revenueVnd: sql`excluded.revenue_vnd`,
+              rpmVnd: sql`excluded.rpm_vnd`, source: sql`excluded.source`,
+            },
+          });
         }
 
         // Check 7-day Testing token warning
@@ -311,13 +223,13 @@ export async function syncSingleChannel(
         .update(syncLogs)
         .set({
           status: "success",
-          message: analyticsNote,
+          message: analyticsNote + videoNote,
           finishedAt: new Date(),
         })
         .where(eq(syncLogs.id, logRow.id));
     }
 
-    return { ok: true, message: analyticsNote };
+    return { ok: true, message: analyticsNote + videoNote };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Lỗi đồng bộ không xác định";
     if (logRow) {
@@ -339,24 +251,56 @@ export async function runCronSyncBatch(batchSize = 20): Promise<{
   results: { channelId: string; ok: boolean; message: string }[];
 }> {
   const db = getDb();
-  const priorityStatuses = ["Đang Làm", "Đang theo dõi"];
 
-  // Pick oldest synced active channels first
+  // Every added channel is tracked, including unassigned/pending channels.
   const candidates = await db
     .select({ id: channels.id })
     .from(channels)
-    .where(inArray(channels.status, priorityStatuses))
-    .orderBy(sql`${channels.lastSyncedAt} ASC NULLS FIRST`)
+    .orderBy(sql`COALESCE((SELECT max(started_at) FROM sync_logs WHERE channel_id = ${channels.id}), ${channels.lastSyncedAt}) ASC NULLS FIRST`, channels.id)
     .limit(batchSize);
 
   const results: { channelId: string; ok: boolean; message: string }[] = [];
   for (const c of candidates) {
     const res = await syncSingleChannel(c.id, {
       syncType: "cron_analytics",
-      backfillDays: 7,
+      backfillDays: 35,
     });
     results.push({ channelId: c.id, ...res });
   }
 
   return { processed: results.length, results };
+}
+
+export async function syncChannelVideos(
+  channelId: string,
+  youtubeChannelId: string,
+  uploadsPlaylistId: string | null
+) {
+  const db = getDb();
+  const videos = await fetchLatestVideosForChannel(uploadsPlaylistId, youtubeChannelId, 50);
+  if (!videos.length) return;
+  await db.insert(channelVideos).values(videos.map(v => ({
+    channelId,
+    youtubeVideoId: v.youtubeVideoId,
+    title: v.title,
+    thumbnailUrl: v.thumbnailUrl,
+    publishedAt: new Date(v.publishedAt),
+    viewCount: v.viewCount,
+    likeCount: v.likeCount,
+    commentCount: v.commentCount,
+    durationSec: v.durationSec,
+    syncedAt: new Date(),
+  }))).onConflictDoUpdate({
+    target: [channelVideos.channelId, channelVideos.youtubeVideoId],
+    set: {
+      title: sql`excluded.title`, thumbnailUrl: sql`excluded.thumbnail_url`,
+      publishedAt: sql`excluded.published_at`, durationSec: sql`excluded.duration_sec`,
+      viewCount: sql`excluded.view_count`, likeCount: sql`excluded.like_count`,
+      commentCount: sql`excluded.comment_count`, syncedAt: sql`excluded.synced_at`,
+    },
+  });
+  const keepRows = await db.select({ id: channelVideos.id }).from(channelVideos)
+    .where(eq(channelVideos.channelId, channelId)).orderBy(desc(channelVideos.publishedAt)).limit(50);
+  await db.delete(channelVideos).where(and(eq(channelVideos.channelId, channelId),
+    notInArray(channelVideos.id, keepRows.map(r => r.id))));
 }

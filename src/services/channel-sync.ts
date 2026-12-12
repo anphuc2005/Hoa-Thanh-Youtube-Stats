@@ -100,25 +100,20 @@ export async function syncSingleChannel(
       throw new Error("Không tìm thấy kênh");
     }
 
-    if (!process.env.YOUTUBE_API_KEY) throw new Error("Chưa cấu hình YOUTUBE_API_KEY.");
-
-    // 1. Public YouTube Data API v3 sync
-    let uploadsPlaylistId: string | null = null;
-    let videoNote = "";
+    // Public API quota or an unavailable video list must not block OAuth reports.
+    let publicOk = false;
+    let publicNote = "Chưa cấu hình YOUTUBE_API_KEY.";
     if (process.env.YOUTUBE_API_KEY) {
-      const observedAt = new Date();
-      const [ytChannel] = await fetchChannelsBatchByIds([channel.youtubeChannelId]);
-      if (ytChannel) {
-        uploadsPlaylistId = ytChannel.uploadsPlaylistId;
-        await savePublicStats(channelId, ytChannel, observedAt);
-      } else {
-        throw new Error("Kênh không còn công khai hoặc không tồn tại trên YouTube.");
-      }
-
       try {
-        await syncChannelVideos(channelId, channel.youtubeChannelId, uploadsPlaylistId);
+        const observedAt = new Date();
+        const [ytChannel] = await fetchChannelsBatchByIds([channel.youtubeChannelId]);
+        if (!ytChannel) throw new Error("Kênh không còn công khai.");
+        await savePublicStats(channelId, ytChannel, observedAt);
+        publicOk = true;
+        publicNote = "Đã đồng bộ dữ liệu công khai.";
+        await syncChannelVideos(channelId, channel.youtubeChannelId, ytChannel.uploadsPlaylistId);
       } catch {
-        videoNote = "; chưa tải được video, hệ thống sẽ thử lại ở lần đồng bộ sau";
+        publicNote = publicOk ? "Chưa tải được danh sách video." : "Chưa cập nhật được số liệu công khai.";
       }
     }
 
@@ -129,8 +124,9 @@ export async function syncSingleChannel(
       .where(eq(channelGoogleConnections.channelId, channelId))
       .limit(1);
 
-    let analyticsNote = "Đã đồng bộ dữ liệu công khai";
-    if (conn && (conn.status === "connected" || conn.status === "expiring_soon")) {
+    let analyticsNote = "";
+    let analyticsOk = false;
+    if (conn && ["connected", "expiring_soon", "error"].includes(conn.status)) {
       try {
         let accessToken = decryptSecret(conn.encryptedAccessToken);
         const now = new Date();
@@ -181,8 +177,11 @@ export async function syncSingleChannel(
               views: sql`excluded.views`, watchTimeMinutes: sql`excluded.watch_time_minutes`,
               subscribersGained: sql`excluded.subscribers_gained`, subscribersLost: sql`excluded.subscribers_lost`,
               avgViewDurationSec: sql`excluded.avg_view_duration_sec`,
-              revenueUsd: sql`excluded.revenue_usd`, revenueVnd: sql`excluded.revenue_vnd`,
-              rpmVnd: sql`excluded.rpm_vnd`, source: sql`excluded.source`,
+              // Keep previously verified money when the monetary report is delayed.
+              revenueUsd: sql`COALESCE(excluded.revenue_usd, CASE WHEN ${channelDailyMetrics.source} = 'analytics_api_v2' THEN ${channelDailyMetrics.revenueUsd} END)`,
+              revenueVnd: sql`COALESCE(excluded.revenue_vnd, CASE WHEN ${channelDailyMetrics.source} = 'analytics_api_v2' THEN ${channelDailyMetrics.revenueVnd} END)`,
+              rpmVnd: sql`COALESCE(excluded.rpm_vnd, CASE WHEN ${channelDailyMetrics.source} = 'analytics_api_v2' THEN 1000 * ${channelDailyMetrics.revenueVnd} / NULLIF(excluded.views, 0) END)`,
+              source: sql`CASE WHEN ${channelDailyMetrics.source} = 'analytics_api_v2' THEN 'analytics_api_v2' ELSE excluded.source END`,
             },
           });
         }
@@ -199,7 +198,8 @@ export async function syncSingleChannel(
           .set({ status: nextStatus, lastError: null, updatedAt: new Date() })
           .where(eq(channelGoogleConnections.id, conn.id));
 
-        analyticsNote = `Đã đồng bộ Analytics (${dailyRows.length} ngày) & Video`;
+        analyticsOk = true;
+        analyticsNote = `Đã đồng bộ Analytics (${dailyRows.length} ngày).`;
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Lỗi đồng bộ Google Analytics";
         const isExpired =
@@ -212,24 +212,27 @@ export async function syncSingleChannel(
             updatedAt: new Date(),
           })
           .where(eq(channelGoogleConnections.id, conn.id));
-        analyticsNote = `Cập nhật dữ liệu công khai; Google Analytics lỗi: ${msg}`;
+        analyticsNote = "Chưa cập nhật được Analytics." + (isExpired ? " Cần kết nối lại Google." : " Hệ thống sẽ thử lại ở lần đồng bộ tới.");
       }
     }
 
+    if (conn?.status === "expired") analyticsNote = "Cần kết nối lại Google để cập nhật Analytics.";
+    const ok = analyticsNote ? analyticsOk : publicOk;
+    const message = [analyticsNote, publicNote].filter(Boolean).join(" ");
     await recomputeChannelRollup(channelId);
 
     if (logRow) {
       await db
         .update(syncLogs)
         .set({
-          status: "success",
-          message: analyticsNote + videoNote,
+          status: ok ? "success" : "error",
+          message,
           finishedAt: new Date(),
         })
         .where(eq(syncLogs.id, logRow.id));
     }
 
-    return { ok: true, message: analyticsNote + videoNote };
+    return { ok, message };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Lỗi đồng bộ không xác định";
     if (logRow) {
@@ -252,11 +255,22 @@ export async function runCronSyncBatch(batchSize = 20): Promise<{
 }> {
   const db = getDb();
 
-  // Every added channel is tracked, including unassigned/pending channels.
+  // Backfill connected channels whose pre-upgrade history is still unverified.
+  // After an attempt they rejoin the normal rotation for the next 24 hours.
+  const needsBackfill = sql`EXISTS (
+    SELECT 1 FROM channel_google_connections c
+    WHERE c.channel_id = ${channels.id} AND c.status IN ('connected', 'expiring_soon', 'error')
+  ) AND NOT EXISTS (
+    SELECT 1 FROM channel_daily_metrics m WHERE m.channel_id = ${channels.id}
+      AND m.source IN ('analytics_api_basic', 'analytics_api_v2')
+  ) AND NOT EXISTS (
+    SELECT 1 FROM sync_logs l WHERE l.channel_id = ${channels.id}
+      AND l.started_at >= now() - interval '24 hours'
+  )`;
   const candidates = await db
     .select({ id: channels.id })
     .from(channels)
-    .orderBy(sql`COALESCE((SELECT max(started_at) FROM sync_logs WHERE channel_id = ${channels.id}), ${channels.lastSyncedAt}) ASC NULLS FIRST`, channels.id)
+    .orderBy(sql`(${needsBackfill}) DESC`, sql`COALESCE((SELECT max(started_at) FROM sync_logs WHERE channel_id = ${channels.id}), ${channels.lastSyncedAt}) ASC NULLS FIRST`, channels.id)
     .limit(batchSize);
 
   const results: { channelId: string; ok: boolean; message: string }[] = [];

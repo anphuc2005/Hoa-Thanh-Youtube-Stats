@@ -240,11 +240,11 @@ export function AnalyticsTab({
                 <span>
                   {googleStatus === "expired"
                     ? "Kết nối Google đã hết hạn"
-                    : "Kênh chưa kết nối Google"}
+                    : googleStatus === "error" ? "Lần đồng bộ Analytics gần nhất gặp lỗi" : "Kênh chưa kết nối Google"}
                 </span>
               </div>
               <p className="text-slate-600">
-                {canManageOAuth
+                {googleStatus === "error" ? "Hệ thống sẽ thử lại. Các ngày đã đồng bộ vẫn có trong báo cáo." : canManageOAuth
                   ? "Tổng view, sub và video công khai vẫn được cập nhật. Kết nối đúng tài khoản sở hữu kênh để bổ sung giờ xem và doanh thu."
                   : "Tổng view, sub và video công khai vẫn được cập nhật. Liên hệ Admin nếu cần kết nối Analytics riêng tư."}
               </p>

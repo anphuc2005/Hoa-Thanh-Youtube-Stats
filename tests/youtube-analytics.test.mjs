@@ -31,3 +31,12 @@ test('failed ownership verification fails closed', async t => {
   t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 401 }));
   await assert.rejects(fetchAuthorizedChannelIds('test-token'));
 });
+
+test('a monetary network failure does not discard successful views and watch time', async t => {
+  t.mock.method(globalThis, 'fetch', async input => {
+    if (new URL(input).searchParams.get('metrics').includes('estimatedRevenue')) throw new TypeError('fetch failed');
+    return Response.json(basic);
+  });
+  const rows = await fetchChannelDailyAnalytics('test-token', 'UCtarget', '2026-12-01', '2026-12-12');
+  assert.deepEqual(rows.map(r => [r.views, r.watchTimeMinutes, r.revenueUsd]), [[100, 50, null], [150, 80, null]]);
+});

@@ -186,11 +186,11 @@ export async function fetchChannelDailyAnalytics(
   }
   const basic = (await basicRes.json()) as { rows?: (string | number)[][] };
   const revenueByDay = new Map<string, number>();
-  const monetaryRes = await runQuery(fullMetrics);
-  if (monetaryRes.ok) {
+  const monetaryRes = await runQuery(fullMetrics).catch(() => null);
+  if (monetaryRes?.ok) {
     const monetary = (await monetaryRes.json()) as { rows?: (string | number)[][] };
     for (const row of monetary.rows ?? []) {
-      if (row[6] !== undefined && Number.isFinite(Number(row[6]))) revenueByDay.set(String(row[0]), Number(row[6]));
+      if (row[6] != null && Number.isFinite(Number(row[6]))) revenueByDay.set(String(row[0]), Number(row[6]));
     }
   }
   // Missing scope, non-monetized channel or unavailable money report is unknown, never zero.
